@@ -1,0 +1,15 @@
+# segredos: ficam só neste PC
+painel/chave.txt
+app/chave.keystore
+
+# gerados durante o uso
+painel/painel.log
+painel/envios/
+controle/capturas/
+app/obj/
+__pycache__/
+
+# ferramentas e instaladores de terceiros (baixar à parte, veja o README)
+controle/adb/
+Samsung/
+1/
