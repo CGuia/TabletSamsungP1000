@@ -151,6 +151,14 @@ def duracao(minutos):
     return "%d min" % minutos if minutos < 60 else "%dh%02d" % divmod(minutos, 60)
 
 
+def tensao_texto(tensao):
+    """"3730 375" (milivolts e décimos de grau, como o Android informa) -> "3,73 V · 37,5 °C"."""
+    m = re.fullmatch(r"(\d{3,5}) (-?\d{1,4})", tensao or "")
+    if not m or m.group(1) == "0":
+        return ""
+    return ("%.2f V · %.1f °C" % (int(m.group(1)) / 1000, int(m.group(2)) / 10)).replace(".", ",")
+
+
 class Carga:
     """Bateria do tablet e a velocidade com que ela sobe ou desce.
 
@@ -164,8 +172,10 @@ class Carga:
         self.nivel = self.fonte = None
         self.situacao = self.direcao = 0
         self.marcas = []
+        self.tensao = ""
 
-    def anotar(self, nivel, energia):
+    def anotar(self, nivel, energia, tensao=None):
+        self.tensao = tensao_texto(tensao)
         if not re.fullmatch(r"\d{1,3}", nivel or ""):
             return
         nivel = int(nivel)
@@ -212,7 +222,7 @@ class Carga:
                 detalhe = "medindo a velocidade"
         else:
             texto, detalhe = "Na tomada", "medindo a velocidade"
-        return {"nivel": nivel, "texto": texto, "detalhe": detalhe, "ligado": ligado,
+        return {"nivel": nivel, "texto": texto, "detalhe": detalhe, "ligado": ligado, "tensao": self.tensao,
                 "baixa": nivel <= 15 and not ligado}
 
 
@@ -228,6 +238,7 @@ class CanalTablet:
         self.visto = 0.0
         self.bateria = None
         self.energia = None
+        self.tensao = None
         self.instancia = 0
         self.captura = None
         self.carga = Carga()
@@ -244,7 +255,7 @@ class CanalTablet:
             self.aviso.notify_all()
             return self.ultimo_id
 
-    def esperar(self, bateria, resultado, instancia=0, energia=None):
+    def esperar(self, bateria, resultado, instancia=0, energia=None, tensao=None):
         """Próximo comando, {} se não houver, ou None se quem pergunta já foi substituído."""
         with self.aviso:
             if instancia < self.instancia:
@@ -255,7 +266,8 @@ class CanalTablet:
             self.visto = time.monotonic()
             self.bateria = bateria
             self.energia = energia
-            self.carga.anotar(bateria, energia)
+            self.tensao = tensao
+            self.carga.anotar(bateria, energia, tensao)
             numero, _, texto = resultado.partition(" ")
             if numero.isdigit():
                 self.resultados[int(numero)] = texto
@@ -271,6 +283,7 @@ class CanalTablet:
     def estado(self, numero):
         with self.aviso:
             return {"online": self.online(), "bateria": self.bateria, "energia": self.energia,
+                    "tensao": self.tensao,
                     "carga": self.carga.resumo(),
                     "resultado": self.resultados.get(numero)}
 
@@ -374,9 +387,9 @@ td{padding:0 4px;vertical-align:top}
 #hora{width:150px;font-size:42px;font-weight:bold;line-height:46px}
 #bateria{width:250px;padding-top:4px;white-space:nowrap;overflow:hidden}
 #pilha{float:left;width:38px;height:20px;margin:5px 9px 0 0;visibility:hidden}
-#bnivel{font-size:20px;line-height:26px;font-weight:bold}
+#bnivel{font-size:20px;line-height:23px;font-weight:bold}
 #bnivel small{font-size:13px;font-weight:normal;margin-left:6px}
-#btexto{font-size:11px;line-height:15px;color:#9aa4b5;overflow:hidden}
+#btexto,#btensao{font-size:11px;line-height:14px;color:#9aa4b5;overflow:hidden}
 #lado{text-align:right;color:#9aa4b5;font-size:13px;line-height:19px;padding-top:5px}
 #lado b{color:#e8ebf0;font-size:15px;font-weight:normal}
 #sinal{display:inline-block;width:8px;height:8px;margin-right:6px;-webkit-border-radius:4px;border-radius:4px;background:#34c77b}
@@ -402,7 +415,7 @@ td{padding:0 4px;vertical-align:top}
 #avisos b{color:#8fb7ff}
 #avisos span{color:#9aa4b5}
 </style></head><body>
-<table><tr><td id="hora">--:--</td><td id="bateria"><canvas id="pilha" width="57" height="30"></canvas><div id="bnivel"></div><div id="btexto"></div></td><td id="lado"></td></tr></table>
+<table><tr><td id="hora">--:--</td><td id="bateria"><canvas id="pilha" width="57" height="30"></canvas><div id="bnivel"></div><div id="btexto"></div><div id="btensao"></div></td><td id="lado"></td></tr></table>
 <div id="medidores"></div>
 <div id="discos"></div>
 <table id="botoes"><tr>
@@ -522,7 +535,7 @@ function mostrar(d){
 // bateria do tablet: o PC repassa o que o app informa
 function bateria(b){
   var t=el('pilha'),c,cor;
-  if(!b){t.style.visibility='hidden';el('bnivel').innerHTML='';el('btexto').innerHTML='';return;}
+  if(!b){t.style.visibility='hidden';el('bnivel').innerHTML='';el('btexto').innerHTML='';el('btensao').innerHTML='';return;}
   cor=b.baixa?'#ff6b5b':(b.ligado?'#34c77b':'#e8ebf0');
   c=t.getContext('2d');c.clearRect(0,0,57,30);
   c.strokeStyle='#9aa4b5';c.lineWidth=2;c.strokeRect(2,3,46,24);
@@ -537,6 +550,7 @@ function bateria(b){
   el('bnivel').style.color=b.baixa?'#ff6b5b':'#e8ebf0';
   el('bnivel').getElementsByTagName('small')[0].style.color=b.baixa?'#ff6b5b':(b.ligado?'#34c77b':'#9aa4b5');
   el('btexto').innerHTML=limpo(b.detalhe);
+  el('btensao').innerHTML=limpo(b.tensao||'');
 }
 function semConexao(){
   if(!el('sinal')){el('lado').innerHTML='<b>&nbsp;</b><br><span id="sinal"></span><span id="texto"></span>';}
@@ -690,7 +704,8 @@ class Painel(BaseHTTPRequestHandler):
             instancia = self.headers.get("X-Instancia", "0")
             comando = canais[caminho.split("/")[1]].esperar(
                 self.headers.get("X-Bateria"), urllib.parse.unquote_plus(self.headers.get("X-Resultado", "")),
-                int(instancia) if instancia.isdigit() else 0, self.headers.get("X-Energia"))
+                int(instancia) if instancia.isdigit() else 0, self.headers.get("X-Energia"),
+                self.headers.get("X-Tensao"))
             if comando is None:
                 self.responder(410, "text/plain", b"substituido")
             else:

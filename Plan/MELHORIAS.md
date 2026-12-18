@@ -1,53 +1,63 @@
 # Plano de Melhorias — Painel e Controle do Tablet Samsung
 
-Este documento reúne as melhorias planejadas para o projeto `TabletSamsung`, ordenadas por prioridade.
+Melhorias planejadas para o projeto `TabletSamsung`, por prioridade. Revisado em 17/12/2026, conferindo o código e o próprio tablet.
 
 ---
 
-## 1. Avaliação efetiva da bateria e do carregamento (Prioridade 1)
+## Já feito
 
-### Situação atual
-- **App (`ComandoService.java`)**: lê apenas `EXTRA_LEVEL`, `EXTRA_PLUGGED` e `EXTRA_STATUS` via `Intent.ACTION_BATTERY_CHANGED`, enviando nível, fonte (`0/1/2`) e status (`2/5/...`) nos cabeçalhos `X-Bateria` e `X-Energia`.
-- **Controle (`controle.py`)**: usa a classe `Medidor`, que tenta inferir se a carga está entrando apenas observando a variação percentual do nível em janelas de até **20 minutos** (`ESPERA = 20 * 60`), pois o tablet pode reportar *"descarregando"* mesmo conectado na tomada.
-- **Ajudante (`Ajudante.java`)**: já possui `lerEnergia()` em `diagnostico("energia")`, que lê os arquivos de `/sys/class/power_supply/`, mas esses dados ainda não são usados na avaliação contínua da bateria.
-
-### O que melhorar
-1. **Ler métricas elétricas reais via `/sys/class/power_supply/`**:
-   - Inspecionar os atributos disponíveis no GT-P1000L (como `voltage_now`/`batt_vol`, `current_now`/`batt_current`, `temp`, `health`, `charging_source`, `status`) usando o `Ajudante` (Wi-Fi) ou `adb shell` (cabo).
-   - Expor um resumo leve (tensão em mV/V, corrente em mA, temperatura e estado real do carregador) junto ao ciclo de monitoramento, sem depender apenas da variação lenta do percentual (`%`).
-2. **Calcular taxa real de carga/descarga e estimativa de tempo**:
-   - Substituir ou complementar a heurística de 20 minutos do `Medidor` com a leitura de corrente/tensão e taxa real de variação (`%/hora`), distinguindo imediatamente entre:
-     - Carregamento efetivo (corrente positiva / tensão subindo);
-     - Carga insuficiente (ex.: USB de PC mantendo o consumo empatado ou perdendo carga);
-     - Bateria estagnada ou superaquecida.
-3. **Exibição clara na interface (`controle.py` e `painel.py`)**:
-   - Mostrar no componente `Bateria` (`visual.py`) informações objetivas (ex.: tensão, temperatura e status real da carga) e registrar alertas no log de atividade quando o carregador não estiver suprindo o consumo da tela ligada.
+- **Bateria no painel do tablet e no programa do PC**: nível, se está na tomada ou no USB, aviso de bateria baixa, tensão e temperatura (`X-Tensao`, app versão 10).
+- **Velocidade da carga**: a classe `Carga` (`painel/painel.py`) mede o tempo que cada 1% leva e mostra "1% a cada X min, cheia em Y". Faixas escolhidas para este tablet: lenta acima de 4,5 min por 1%, normal de 3 a 4,5 e rápida abaixo de 3.
+- **Página que se atualiza sozinha**: o JSON leva `versao`, e a página do tablet se recarrega quando o painel muda.
+- **Leitura do circuito de carga**: `diagnostico("energia")` no `Ajudante` lê `/sys/class/power_supply/`.
 
 ---
 
-## 2. Externalização de configurações fixas (*hardcoded*)
+## 1. Bateria e carregamento (Prioridade 1)
 
-- Mover `SERIAL`, `PORTA_ADB`, `PORTA_PAINEL`, `FUSO` (`controle/controle.py`), `REDE_LOCAL` (`painel/painel.py`) e o caminho do Python (`ControleTablet.bat`, `ControleTablet.ps1`, `iniciar-com-windows.ps1`) para um arquivo de configuração único (ex.: `config.json` ou `.ini`), com valores padrão seguros.
-- Permitir seleção de aparelho quando houver mais de um dispositivo conectado via ADB, em vez de depender exclusivamente do serial fixo.
+### O que o tablet informa
+O GT-P1000L, com Android 2.3, **não informa a corrente de carga**: não há `current_now` nem `batt_current` em `/sys/class/power_supply/`. Ele informa nível, tensão (`voltage_now`/`batt_vol`), temperatura (`batt_temp`), `charging_source`, se está na tomada ou no USB (`ac/online`, `usb/online`) e `status`. Na tomada, `status` costuma dizer "Discharging" mesmo com o nível subindo, então não serve para saber se a carga entra.
+
+### O que falta
+1. **Usar no programa do PC o mesmo cálculo de velocidade do painel**: o `Medidor` (`controle/controle.py`) ainda usa a regra de 20 minutos sem mudar de nível. O ideal é reaproveitar a `Carga`.
+2. **Aviso de temperatura**: registrar em Atividade e mostrar no painel quando a bateria passar de uns 45 °C.
+3. **Tendência da tensão**: com a tela acesa na tomada, a tensão quase não sobe; com a tela apagada, sobe. Um gráfico curto da tensão ajudaria a ver se o carregador vence o consumo.
+
+---
+
+## 2. Configurações fixas (*hardcoded*) — prioridade baixa
+
+- Estão no código: `SERIAL`, `PORTA_ADB`, `PORTA_PAINEL` e `FUSO` (`controle/controle.py`) e `REDE_LOCAL` (`painel/painel.py`).
+- O caminho do Python só é fixo em `painel/iniciar-com-windows.ps1`. `ControleTablet.bat` e `ControleTablet.ps1` procuram o `pythonw.exe` no PATH primeiro.
+- Como é um tablet e um PC só, um `config.json` traz pouco ganho por enquanto. Passa a valer a pena se houver outro aparelho.
 
 ---
 
 ## 3. Robustez no servidor HTTP (`painel/painel.py`)
 
-- Proteger a conversão `int(self.headers.get("Content-Length", 0))` na rota `/ajudante/captura` com `try/except ValueError` (retornando `400 Bad Request` em cabeçalho inválido).
-- Limpar `canais["ajudante"].captura` após a leitura em `GET /ajudante/captura` para não manter o último buffer indefinidamente em memória.
-- Proteger leituras e escritas do dicionário compartilhado `estado` com `threading.Lock` explícito.
+- Tratar `Content-Length` inválido em `POST /ajudante/captura`: hoje um valor que não é número gera exceção e derruba só aquela conexão. O risco é pequeno, porque a rota exige a chave.
+- Descartar `canais["ajudante"].captura` depois de lida, ou marcar cada captura com um número, para não ler uma captura antiga por engano. Ocupa no máximo 8 MB.
+- ~~Trava no dicionário `estado`~~: não é necessária. Cada valor é trocado inteiro de uma vez, e quem lê sempre recebe um valor completo.
 
 ---
 
-## 4. Gerenciamento automático da pasta `controle/capturas/`
+## 4. Pasta `controle/capturas/` — prioridade baixa
 
-- Adicionar política de retenção configurável (ex.: manter apenas as últimas *N* capturas ou apagar arquivos com mais de *X* dias) para evitar crescimento indefinido da pasta `capturas/`.
+- Hoje são 35 arquivos, somando 8,9 MB, a maioria de testes. Uma regra simples, como manter as últimas 50, resolve.
 
 ---
 
 ## 5. Testes automatizados
 
-- Criar suíte de testes unitários com `unittest` (biblioteca padrão, mantendo zero dependências externas) cobrindo:
-  - `ler_bateria`, `Medidor`, `cores_da_tela`, `girar` e `reduzir` (`controle/controle.py`);
-  - `CanalTablet`, `uso_cpu` e parsing de notificações em `avisos()` (`painel/painel.py`).
+- Criar testes com `unittest` (sem dependências externas) para:
+  - `ler_bateria`, `tensao_texto`, `Medidor`, `cores_da_tela`, `girar` e `reduzir` (`controle/controle.py`);
+  - `Carga`, `CanalTablet`, `uso_cpu` e as notificações de `avisos()` (`painel/painel.py`).
+
+---
+
+## 6. Limitações conhecidas
+
+- **O ajudante desliga quando o tablet reinicia.** Para voltar, é preciso ligar o cabo e clicar em **Configurar tudo**. Sem root, não há como iniciá-lo sozinho.
+- **As notificações do Windows no painel** ainda dependem de reiniciar o PC, para a mudança no registro valer.
+- **A chave de assinatura (`app/chave.keystore`)** fica fora do repositório. Sem uma cópia dela, o tablet não aceita atualizações do app.
+- **Carga lenta**: com a fonte de 5 V e 2 A, o tablet sobe 1% a cada 5 minutos e meio com a tela apagada. Trocar a fonte não mudou nada, e o cabo novo ainda não foi medido com a bateria baixa.

@@ -86,6 +86,7 @@ public class ComandoService extends Service {
                 int[] b = bateria();
                 c.setRequestProperty("X-Bateria", String.valueOf(b[0]));
                 c.setRequestProperty("X-Energia", b[1] + " " + b[2]); // de onde vem e o que a bateria faz
+                c.setRequestProperty("X-Tensao", b[3] + " " + b[4]); // milivolts e décimos de grau
                 if (resultado.length() > 0) {
                     c.setRequestProperty("X-Resultado", URLEncoder.encode(resultado, "UTF-8"));
                 }
@@ -163,12 +164,13 @@ public class ComandoService extends Service {
         Intent b = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
         if (b == null) {
             manterAcordado(false);
-            return new int[] {-1, 0, 0};
+            return new int[] {-1, 0, 0, 0, 0};
         }
         int fonte = b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0);
         manterAcordado(fonte != 0);
         return new int[] {b.getIntExtra(BatteryManager.EXTRA_LEVEL, -1), fonte,
-                b.getIntExtra(BatteryManager.EXTRA_STATUS, 0)};
+                b.getIntExtra(BatteryManager.EXTRA_STATUS, 0),
+                b.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0), b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0)};
     }
 
     private String executar(String acao, String valor) throws Exception {

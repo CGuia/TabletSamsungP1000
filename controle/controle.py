@@ -132,8 +132,10 @@ def resumo():
 def bateria_cabo():
     texto = shell("dumpsys battery")
     fonte = 1 if "AC powered: true" in texto else 2 if "USB powered: true" in texto else 0
-    nivel, situacao = (re.search(nome + r": (\d+)", texto) for nome in ("level", "status"))
-    return ler_bateria(nivel and nivel.group(1), "%d %s" % (fonte, situacao.group(1) if situacao else 0))
+    nivel, situacao, volts, graus = (re.search(nome + r": ?(-?\d+)", texto)
+                                     for nome in ("level", "status", "voltage", "temperature"))
+    return ler_bateria(nivel and nivel.group(1), "%d %s" % (fonte, situacao.group(1) if situacao else 0),
+                       volts and graus and "%s %s" % (volts.group(1), graus.group(1)))
 
 
 class Medidor:
@@ -152,7 +154,7 @@ class Medidor:
     def conferir(self, carga):
         if not carga:
             return carga
-        nivel, fonte, _ = carga
+        nivel, fonte = carga[:2]
         if fonte not in ("No USB", "Na tomada"):
             self.fonte = None
             return carga
@@ -164,11 +166,24 @@ class Medidor:
         elif agora - self.desde > self.ESPERA:
             self.rumo = ", nível parado"
         self.nivel = nivel
-        return nivel, fonte + self.rumo, self.rumo == ", carga lenta"
+        return (nivel, fonte + self.rumo, self.rumo == ", carga lenta") + tuple(carga[3:])
 
 
-def ler_bateria(nivel, energia):
-    """(nível, texto, ligado à energia), a partir dos códigos do Android, ou None se não houver nível."""
+def tensao_texto(tensao):
+    """"3730 375" (milivolts e décimos de grau, como o Android informa) -> "3,73 V · 37,5 °C"."""
+    m = re.fullmatch(r"(\d{3,5}) (-?\d{1,4})", tensao or "")
+    if not m or m.group(1) == "0":
+        return ""
+    return ("%.2f V · %.1f °C" % (int(m.group(1)) / 1000, int(m.group(2)) / 10)).replace(".", ",")
+
+
+def ler_bateria(nivel, energia, tensao=None):
+    """(nível, texto, ligado à energia, tensão e temperatura), ou None se não houver nível."""
+    carga = ler_carga(nivel, energia)
+    return carga and carga + (tensao_texto(tensao),)
+
+
+def ler_carga(nivel, energia):
     if not re.fullmatch(r"\d{1,3}", nivel or ""):
         return None
     if not re.fullmatch(r"\d \d", energia or ""):
@@ -646,7 +661,7 @@ class Janela(tk.Tk):
             problema = str(erro)
         try:
             s = painel_http("/tablet/estado/0")
-            carga = ler_bateria(s["bateria"], s.get("energia"))
+            carga = ler_bateria(s["bateria"], s.get("energia"), s.get("tensao"))
             if s["online"] and painel_http("/ajudante/estado/0")["online"]:
                 return "completo", "Conectado pelo Wi-Fi, com todos os comandos", carga
             if s["online"]:
@@ -684,7 +699,7 @@ class Janela(tk.Tk):
 
     def mostrar_bateria(self, carga):
         carga = self.medidor.conferir(carga)
-        self.bateria.mostrar(*(carga or (None, "", False)))
+        self.bateria.mostrar(*(carga or (None, "", False, "")))
         antes = self.carga
         if not carga:
             return  # uma queda rápida da conexão não apaga o que já foi avisado

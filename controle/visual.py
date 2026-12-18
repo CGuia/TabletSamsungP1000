@@ -198,12 +198,17 @@ class Bateria(tk.Frame):
         self.icone.pack(side="left", padx=(0, 8))
         textos = tk.Frame(self, bg=FUNDO)
         textos.pack(side="left")
-        self.nivel = tk.Label(textos, bg=FUNDO, fg=TEXTO, font=(LETRA + " Semibold", 13), anchor="w")
-        self.nivel.pack(anchor="w")
+        linha = tk.Frame(textos, bg=FUNDO)
+        linha.pack(anchor="w", fill="x")
+        self.nivel = tk.Label(linha, bg=FUNDO, fg=TEXTO, font=(LETRA + " Semibold", 13), anchor="w")
+        self.nivel.pack(side="left")
+        self.tensao = tk.Label(linha, bg=FUNDO, fg=APAGADO, font=(LETRA, 9), anchor="sw")
+        self.tensao.pack(side="left", padx=(8, 0), pady=(4, 0))
         self.texto = tk.Label(textos, bg=FUNDO, fg=APAGADO, font=(LETRA, 9), anchor="w", width=26)
         self.texto.pack(anchor="w")
 
-    def mostrar(self, nivel, texto, ligada):
+    def mostrar(self, nivel, texto, ligada, tensao=""):
+        self.tensao.configure(text=tensao)
         if nivel is None:
             for parte in (self.icone, self.nivel, self.texto):
                 parte.configure(text="")
