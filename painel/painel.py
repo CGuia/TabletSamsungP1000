@@ -1126,11 +1126,17 @@ class Painel(BaseHTTPRequestHandler):
         if not (self.host_permitido() and self.pode_controlar() and self.headers.get("X-Painel") == "1"):
             self.responder(403, "text/plain; charset=utf-8", "Acesso negado".encode("utf-8"))
         elif self.path == "/ajudante/captura" and self.tem_chave():
-            tamanho = int(self.headers.get("Content-Length", 0))
+            try:
+                tamanho = int(self.headers.get("Content-Length", 0))
+            except ValueError:
+                self.responder(400, "text/plain", b"tamanho invalido")
+                return
             if not 0 < tamanho <= MAX_CAPTURA:
                 self.responder(413, "text/plain", b"tamanho invalido")
                 return
-            canais["ajudante"].captura = self.rfile.read(tamanho)
+            dados_captura = self.rfile.read(tamanho)
+            with canais["ajudante"].aviso:
+                canais["ajudante"].captura = dados_captura
             self.responder(200, "text/plain", b"ok")
         elif re.fullmatch(r"/(tablet|ajudante)/comando", self.path) and self.deste_pc():
             try:
@@ -1182,8 +1188,14 @@ class Painel(BaseHTTPRequestHandler):
                 self.responder(410, "text/plain", b"substituido")
             else:
                 self.responder_json(comando)
-        elif caminho == "/ajudante/captura" and self.deste_pc() and canais["ajudante"].captura:
-            self.responder(200, "application/gzip", canais["ajudante"].captura)
+        elif caminho == "/ajudante/captura" and self.deste_pc():
+            with canais["ajudante"].aviso:
+                captura = canais["ajudante"].captura
+                canais["ajudante"].captura = None
+            if captura:
+                self.responder(200, "application/gzip", captura)
+            else:
+                self.responder(404, "text/plain; charset=utf-8", "Não encontrado".encode("utf-8"))
         elif re.fullmatch(r"/(tablet|ajudante)/estado/\d+", caminho) and self.deste_pc():
             numero = caminho.rsplit("/", 1)[1]
             self.responder_json(canais[caminho.split("/")[1]].estado(int(numero)))
