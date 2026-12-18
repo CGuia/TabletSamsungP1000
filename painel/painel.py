@@ -397,6 +397,72 @@ ACOES = {
     "github-pc": lambda: os.startfile("https://github.com/" + USUARIO_GITHUB),
 }
 
+# Botoes personalizados: o programa do PC grava aqui; o painel so le e executa.
+ARQUIVO_BOTOES = pathlib.Path(__file__).with_name("botoes.json")
+# nome digitado -> codigo virtual da tecla no Windows
+TECLAS_VK = {
+    "ctrl": 0x11, "control": 0x11, "controle": 0x11, "shift": 0x10, "alt": 0x12,
+    "win": 0x5B, "windows": 0x5B, "super": 0x5B, "enter": 0x0D, "tab": 0x09,
+    "esc": 0x1B, "escape": 0x1B, "space": 0x20, "espaco": 0x20, "barra-de-espaco": 0x20,
+    "backspace": 0x08, "delete": 0x2E, "del": 0x2E, "insert": 0x2D, "home": 0x24, "end": 0x23,
+    "pageup": 0x21, "pagedown": 0x22, "up": 0x26, "cima": 0x26, "down": 0x28, "baixo": 0x28,
+    "left": 0x25, "esquerda": 0x25, "right": 0x27, "direita": 0x27,
+    "print": 0x2C, "printscreen": 0x2C, "+": 0xBB, "-": 0xBD,
+}
+
+
+def _codigo_tecla(nome):
+    nome = nome.strip().lower()
+    if not nome:
+        return None
+    if nome in TECLAS_VK:
+        return TECLAS_VK[nome]
+    if len(nome) == 1 and nome.isalnum():
+        return ord(nome.upper())
+    m = re.fullmatch(r"f([1-9]|1[0-2])", nome)
+    return 0x6F + int(m.group(1)) if m else None
+
+
+def codigos_combo(texto):
+    """'ctrl+shift+s' -> [0x11, 0x10, 0x53]; None se alguma tecla for desconhecida."""
+    codigos = []
+    for parte in str(texto).replace(" ", "").split("+"):
+        c = _codigo_tecla(parte)
+        if c is None:
+            return None
+        codigos.append(c)
+    return codigos or None
+
+
+def ler_botoes():
+    """Botoes personalizados salvos pelo programa do PC. Lista vazia se faltar ou falhar."""
+    try:
+        dados = json.loads(ARQUIVO_BOTOES.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    limpos = []
+    for b in dados if isinstance(dados, list) else []:
+        if (isinstance(b, dict) and b.get("id") and b.get("nome")
+                and b.get("tipo") in ("teclas", "app")):
+            limpos.append({"id": str(b["id"]), "nome": str(b["nome"]),
+                           "tipo": b["tipo"], "valor": str(b.get("valor", ""))})
+    return limpos
+
+
+def executar_botao(b):
+    if b["tipo"] == "app":
+        alvo = b["valor"].strip()
+        if not alvo:
+            return
+        try:
+            os.startfile(alvo)
+        except OSError:
+            subprocess.Popen(alvo, creationflags=SEM_JANELA, shell=True)
+    else:
+        codigos = codigos_combo(b["valor"])
+        if codigos:
+            atalho(*codigos)
+
 
 def avisos_ligados():
     chave = r"Software\Microsoft\Windows\CurrentVersion\PushNotifications"
@@ -600,7 +666,8 @@ def laco_coleta():
             with canais["tablet"].aviso:
                 carga = canais["tablet"].carga.resumo() if canais["tablet"].online() else None
             dados.update(controle=True, avisos=avisos(), avisos_ligados=avisos_ligados(), tablet=carga,
-                         ias=consumo_ias(), github=dict(github))
+                         ias=consumo_ias(), github=dict(github),
+                         botoes=[{"id": b["id"], "nome": b["nome"]} for b in ler_botoes()])
             estado["tablet"] = json.dumps(dados).encode("ascii")
             antes = depois
         except Exception as erro:  # o painel continua no ar se uma leitura falhar
@@ -710,6 +777,7 @@ td{padding:0 4px;vertical-align:top}
 <td><div class="botao" id="apagar-tela"><canvas width="39" height="39"></canvas>Apagar tela</div></td>
 <td><div class="botao" id="travar-pc"><canvas width="39" height="39"></canvas>Travar PC</div></td>
 </tr></table>
+<div id="botoes-extra"></div>
 </div>
 <div id="tela-ias" class="tela">
 <div id="ias" class="cartao"></div>
@@ -843,6 +911,28 @@ function renderGitHub(g){
   if(g.atualizado){h+='<div class="rod">Atualizado &agrave;s '+limpo(g.atualizado)+'</div>';}
   el('github').innerHTML=h;
 }
+var extraAssinatura=null;
+function iconeExtra(cv){
+  var c=cv.getContext('2d');
+  c.scale(39/24,39/24);
+  c.fillStyle=c.strokeStyle='#e8ebf0';c.lineWidth=1.8;c.lineCap='round';c.lineJoin='round';
+  c.beginPath();c.moveTo(13,3);c.lineTo(6,13.5);c.lineTo(11,13.5);c.lineTo(10,21);c.lineTo(18,10);c.lineTo(13,10);c.closePath();c.fill();
+}
+function ligarExtra(b){b.ontouchstart=function(){b.className='botao toque';};b.ontouchcancel=function(){b.className='botao';};b.onclick=function(){apertar(b);};}
+function renderBotoesExtra(lista){
+  var alvo=el('botoes-extra'),ass,h,i,b;
+  if(!lista||!lista.length){if(extraAssinatura!==''){alvo.innerHTML='';extraAssinatura='';}return;}
+  ass='';for(i=0;i<lista.length;i++){ass+=lista[i].id+':'+lista[i].nome+'|';}
+  if(ass===extraAssinatura){return;}
+  extraAssinatura=ass;
+  h='<table style="margin-top:8px"><tr>';
+  for(i=0;i<lista.length;i++){
+    if(i>0&&i%6===0){h+='</tr><tr>';}
+    h+='<td><div class="botao" id="'+limpo(lista[i].id)+'"><canvas width="39" height="39"></canvas>'+limpo(lista[i].nome)+'</div></td>';
+  }
+  alvo.innerHTML=h+'</tr></table>';
+  for(i=0;i<lista.length;i++){b=el(lista[i].id);iconeExtra(b.getElementsByTagName('canvas')[0]);ligarExtra(b);}
+}
 function mostrar(d){
   var h,i,k;
   ultimoDados=d;
@@ -868,6 +958,7 @@ function mostrar(d){
   }
   el('discos').innerHTML=h+'</tr></table>';
   el('botoes').style.display=d.controle?'table':'none';
+  el('botoes-pc').style.display=d.controle?'table':'none';
   h='';
   if(d.controle){
     if(!d.avisos_ligados){h='<div><span>Notifica&ccedil;&otilde;es desligadas no Windows</span></div>';}
@@ -880,6 +971,7 @@ function mostrar(d){
   el('avisos').style.display=d.controle?'block':'none';
   renderIAs(d.controle?d.ias:null);
   renderGitHub(d.controle?d.github:null);
+  renderBotoesExtra(d.controle?d.botoes:null);
   bateria(d.tablet);
 }
 // bateria do tablet: o PC repassa o que o app informa
@@ -1055,7 +1147,12 @@ class Painel(BaseHTTPRequestHandler):
             ACOES[acao]()
             self.responder(200, "text/plain", b"ok")
         else:
-            self.responder(404, "text/plain; charset=utf-8", "Não encontrado".encode("utf-8"))
+            personalizado = next((b for b in ler_botoes() if b["id"] == acao), None)
+            if personalizado:
+                executar_botao(personalizado)
+                self.responder(200, "text/plain", b"ok")
+            else:
+                self.responder(404, "text/plain; charset=utf-8", "Não encontrado".encode("utf-8"))
 
     def do_GET(self):
         if not (self.ip_permitido() and self.host_permitido()):
