@@ -78,6 +78,9 @@ kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 kernel32.GetTickCount64.restype = ctypes.c_ulonglong
 user32 = ctypes.WinDLL("user32")
 user32.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]
+user32.LockWorkStation.restype = wintypes.BOOL
+user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.SendMessageW.restype = ctypes.c_ssize_t
 kernel32.OpenProcess.restype = wintypes.HANDLE
 kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 kernel32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
@@ -378,6 +381,89 @@ def apertar(acao):
         user32.keybd_event(tecla, 0, 3, 0)  # 3 = estendida + soltar
 
 
+def atalho(*codigos):
+    for c in codigos:
+        user32.keybd_event(c, 0, 0, 0)
+    for c in reversed(codigos):
+        user32.keybd_event(c, 0, 2, 0)
+
+
+ACOES = {
+    "travar-pc": user32.LockWorkStation,
+    "apagar-tela": lambda: user32.SendMessageW(0xFFFF, 0x0112, 0xF170, 2),
+    "area-trabalho": lambda: atalho(0x5B, 0x44),  # Win + D
+    "trocar-janela": lambda: atalho(0x12, 0x09),  # Alt + Tab
+    "gerenciador": lambda: subprocess.Popen(["taskmgr.exe"], creationflags=SEM_JANELA),
+    "github-pc": lambda: os.startfile("https://github.com/" + USUARIO_GITHUB),
+}
+
+# Botoes personalizados: o programa do PC grava aqui; o painel so le e executa.
+ARQUIVO_BOTOES = pathlib.Path(__file__).with_name("botoes.json")
+# nome digitado -> codigo virtual da tecla no Windows
+TECLAS_VK = {
+    "ctrl": 0x11, "control": 0x11, "controle": 0x11, "shift": 0x10, "alt": 0x12,
+    "win": 0x5B, "windows": 0x5B, "super": 0x5B, "enter": 0x0D, "tab": 0x09,
+    "esc": 0x1B, "escape": 0x1B, "space": 0x20, "espaco": 0x20, "barra-de-espaco": 0x20,
+    "backspace": 0x08, "delete": 0x2E, "del": 0x2E, "insert": 0x2D, "home": 0x24, "end": 0x23,
+    "pageup": 0x21, "pagedown": 0x22, "up": 0x26, "cima": 0x26, "down": 0x28, "baixo": 0x28,
+    "left": 0x25, "esquerda": 0x25, "right": 0x27, "direita": 0x27,
+    "print": 0x2C, "printscreen": 0x2C, "+": 0xBB, "-": 0xBD,
+}
+
+
+def _codigo_tecla(nome):
+    nome = nome.strip().lower()
+    if not nome:
+        return None
+    if nome in TECLAS_VK:
+        return TECLAS_VK[nome]
+    if len(nome) == 1 and nome.isalnum():
+        return ord(nome.upper())
+    m = re.fullmatch(r"f([1-9]|1[0-2])", nome)
+    return 0x6F + int(m.group(1)) if m else None
+
+
+def codigos_combo(texto):
+    """'ctrl+shift+s' -> [0x11, 0x10, 0x53]; None se alguma tecla for desconhecida."""
+    codigos = []
+    for parte in str(texto).replace(" ", "").split("+"):
+        c = _codigo_tecla(parte)
+        if c is None:
+            return None
+        codigos.append(c)
+    return codigos or None
+
+
+def ler_botoes():
+    """Botoes personalizados salvos pelo programa do PC. Lista vazia se faltar ou falhar."""
+    try:
+        dados = json.loads(ARQUIVO_BOTOES.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    limpos = []
+    for b in dados if isinstance(dados, list) else []:
+        if (isinstance(b, dict) and b.get("id") and b.get("nome")
+                and b.get("tipo") in ("teclas", "app")):
+            limpos.append({"id": str(b["id"]), "nome": str(b["nome"]),
+                           "tipo": b["tipo"], "valor": str(b.get("valor", ""))})
+    return limpos
+
+
+def executar_botao(b):
+    if b["tipo"] == "app":
+        alvo = b["valor"].strip()
+        if not alvo:
+            return
+        try:
+            os.startfile(alvo)
+        except OSError:
+            subprocess.Popen(alvo, creationflags=SEM_JANELA, shell=True)
+    else:
+        codigos = codigos_combo(b["valor"])
+        if codigos:
+            atalho(*codigos)
+
+
 def avisos_ligados():
     chave = r"Software\Microsoft\Windows\CurrentVersion\PushNotifications"
     try:
@@ -580,7 +666,8 @@ def laco_coleta():
             with canais["tablet"].aviso:
                 carga = canais["tablet"].carga.resumo() if canais["tablet"].online() else None
             dados.update(controle=True, avisos=avisos(), avisos_ligados=avisos_ligados(), tablet=carga,
-                         ias=consumo_ias(), github=dict(github))
+                         ias=consumo_ias(), github=dict(github),
+                         botoes=[{"id": b["id"], "nome": b["nome"]} for b in ler_botoes()])
             estado["tablet"] = json.dumps(dados).encode("ascii")
             antes = depois
         except Exception as erro:  # o painel continua no ar se uma leitura falhar
@@ -682,6 +769,15 @@ td{padding:0 4px;vertical-align:top}
 <td><div class="botao" id="tocar"><canvas width="39" height="39"></canvas>Tocar/Pausar</div></td>
 <td><div class="botao" id="proxima"><canvas width="39" height="39"></canvas>Pr&oacute;xima</div></td>
 </tr></table>
+<table id="botoes-pc" style="margin-top:8px"><tr>
+<td><div class="botao" id="area-trabalho"><canvas width="39" height="39"></canvas>Desktop</div></td>
+<td><div class="botao" id="trocar-janela"><canvas width="39" height="39"></canvas>Janelas</div></td>
+<td><div class="botao" id="gerenciador"><canvas width="39" height="39"></canvas>Tarefas</div></td>
+<td><div class="botao" id="github-pc"><canvas width="39" height="39"></canvas>GitHub</div></td>
+<td><div class="botao" id="apagar-tela"><canvas width="39" height="39"></canvas>Apagar tela</div></td>
+<td><div class="botao" id="travar-pc"><canvas width="39" height="39"></canvas>Travar PC</div></td>
+</tr></table>
+<div id="botoes-extra"></div>
 </div>
 <div id="tela-ias" class="tela">
 <div id="ias" class="cartao"></div>
@@ -720,7 +816,13 @@ var ICONES={
   'mudo':function(c){alto(c);c.beginPath();c.moveTo(15.5,9);c.lineTo(21,15);c.moveTo(21,9);c.lineTo(15.5,15);c.stroke();},
   'anterior':function(c){c.fillRect(4,5,2.5,14);seta(c,18.5,-1);},
   'proxima':function(c){c.fillRect(17.5,5,2.5,14);seta(c,5.5,1);},
-  'tocar':function(c){seta(c,2.5,1);c.fillRect(14.5,5,2.8,14);c.fillRect(19.2,5,2.8,14);}
+  'tocar':function(c){seta(c,2.5,1);c.fillRect(14.5,5,2.8,14);c.fillRect(19.2,5,2.8,14);},
+  'area-trabalho':function(c){c.strokeRect(3,5,18,12);c.beginPath();c.moveTo(8,20);c.lineTo(16,20);c.stroke();},
+  'trocar-janela':function(c){c.strokeRect(3,7,12,11);c.strokeRect(9,4,12,11);},
+  'gerenciador':function(c){c.beginPath();c.moveTo(3,13);c.lineTo(7,13);c.lineTo(10,6);c.lineTo(14,18);c.lineTo(17,11);c.lineTo(21,11);c.stroke();},
+  'github-pc':function(c){c.beginPath();c.arc(7,6,2.2,0,Math.PI*2);c.arc(7,18,2.2,0,Math.PI*2);c.arc(17,10,2.2,0,Math.PI*2);c.fill();c.beginPath();c.moveTo(7,8);c.lineTo(7,16);c.moveTo(7,13);c.lineTo(17,12);c.stroke();},
+  'apagar-tela':function(c){c.beginPath();c.arc(13,12,7,0.4,5.2,false);c.stroke();},
+  'travar-pc':function(c){c.strokeRect(5,11,14,9);c.beginPath();c.arc(12,11,4,Math.PI,0,false);c.stroke();}
 };
 function prepararBotao(id){
   var b=el(id),c=b.getElementsByTagName('canvas')[0].getContext('2d');
@@ -809,6 +911,28 @@ function renderGitHub(g){
   if(g.atualizado){h+='<div class="rod">Atualizado &agrave;s '+limpo(g.atualizado)+'</div>';}
   el('github').innerHTML=h;
 }
+var extraAssinatura=null;
+function iconeExtra(cv){
+  var c=cv.getContext('2d');
+  c.scale(39/24,39/24);
+  c.fillStyle=c.strokeStyle='#e8ebf0';c.lineWidth=1.8;c.lineCap='round';c.lineJoin='round';
+  c.beginPath();c.moveTo(13,3);c.lineTo(6,13.5);c.lineTo(11,13.5);c.lineTo(10,21);c.lineTo(18,10);c.lineTo(13,10);c.closePath();c.fill();
+}
+function ligarExtra(b){b.ontouchstart=function(){b.className='botao toque';};b.ontouchcancel=function(){b.className='botao';};b.onclick=function(){apertar(b);};}
+function renderBotoesExtra(lista){
+  var alvo=el('botoes-extra'),ass,h,i,b;
+  if(!lista||!lista.length){if(extraAssinatura!==''){alvo.innerHTML='';extraAssinatura='';}return;}
+  ass='';for(i=0;i<lista.length;i++){ass+=lista[i].id+':'+lista[i].nome+'|';}
+  if(ass===extraAssinatura){return;}
+  extraAssinatura=ass;
+  h='<table style="margin-top:8px"><tr>';
+  for(i=0;i<lista.length;i++){
+    if(i>0&&i%6===0){h+='</tr><tr>';}
+    h+='<td><div class="botao" id="'+limpo(lista[i].id)+'"><canvas width="39" height="39"></canvas>'+limpo(lista[i].nome)+'</div></td>';
+  }
+  alvo.innerHTML=h+'</tr></table>';
+  for(i=0;i<lista.length;i++){b=el(lista[i].id);iconeExtra(b.getElementsByTagName('canvas')[0]);ligarExtra(b);}
+}
 function mostrar(d){
   var h,i,k;
   ultimoDados=d;
@@ -834,6 +958,7 @@ function mostrar(d){
   }
   el('discos').innerHTML=h+'</tr></table>';
   el('botoes').style.display=d.controle?'table':'none';
+  el('botoes-pc').style.display=d.controle?'table':'none';
   h='';
   if(d.controle){
     if(!d.avisos_ligados){h='<div><span>Notifica&ccedil;&otilde;es desligadas no Windows</span></div>';}
@@ -846,6 +971,7 @@ function mostrar(d){
   el('avisos').style.display=d.controle?'block':'none';
   renderIAs(d.controle?d.ias:null);
   renderGitHub(d.controle?d.github:null);
+  renderBotoesExtra(d.controle?d.botoes:null);
   bateria(d.tablet);
 }
 // bateria do tablet: o PC repassa o que o app informa
@@ -1014,11 +1140,19 @@ class Painel(BaseHTTPRequestHandler):
                 self.responder(400, "text/plain", b"pedido invalido")
                 return
             self.responder_json({"id": numero})
-        elif acao not in TECLAS:
-            self.responder(404, "text/plain; charset=utf-8", "Não encontrado".encode("utf-8"))
-        else:
+        elif acao in TECLAS:
             apertar(acao)
             self.responder(200, "text/plain", b"ok")
+        elif acao in ACOES:
+            ACOES[acao]()
+            self.responder(200, "text/plain", b"ok")
+        else:
+            personalizado = next((b for b in ler_botoes() if b["id"] == acao), None)
+            if personalizado:
+                executar_botao(personalizado)
+                self.responder(200, "text/plain", b"ok")
+            else:
+                self.responder(404, "text/plain; charset=utf-8", "Não encontrado".encode("utf-8"))
 
     def do_GET(self):
         if not (self.ip_permitido() and self.host_permitido()):

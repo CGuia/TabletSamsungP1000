@@ -35,6 +35,7 @@ from tkinter import filedialog, ttk
 PASTA = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(PASTA.parent / "painel"))
 from painel import Carga  # noqa: E402
+import painel as pnl  # noqa: E402
 import visual as v
 
 SERIAL = "393185D6A8E600EC"
@@ -72,6 +73,13 @@ TECLAS = [("Voltar", 4, "\ue72b"), ("Início", 3, "\ue80f"), ("Menu", 82, "\ue70
           ("Volume −", 25, "\ue993"), ("Volume +", 24, "\ue995"), ("Ligar/apagar", 26, "\ue7e8")]
 # teclas que também funcionam pelo Wi-Fi -> comando do app
 TECLAS_WIFI = {3: ("inicio", ""), 25: ("volume", "menos"), 24: ("volume", "mais")}
+# botoes da tela Controles -> acao no painel.py (midia com icone; atalhos do PC so com texto)
+MIDIA = [("Vol \u2212", "volume-menos", "\ue993"), ("Mudo", "mudo", "\ue74f"),
+         ("Vol +", "volume-mais", "\ue995"), ("Anterior", "anterior", "\ue892"),
+         ("Tocar/Pausar", "tocar", "\ue768"), ("Pr\u00f3xima", "proxima", "\ue893")]
+ATALHOS_PC = [("Desktop", "area-trabalho", ""), ("Janelas", "trocar-janela", ""),
+              ("Tarefas", "gerenciador", ""), ("GitHub", "github-pc", ""),
+              ("Apagar tela", "apagar-tela", ""), ("Travar PC", "travar-pc", "")]
 
 
 class Falha(Exception):
@@ -469,8 +477,12 @@ class Janela(tk.Tk):
         self.carga = None
         self.avisou_baixa = False
         self.avisou_quente = False
-        tk.Label(topo, text="Controle do tablet", bg=v.FUNDO, fg=v.TEXTO,
-                 font=(v.LETRA + " Semibold", 17)).pack(anchor="w")
+        cab = tk.Frame(topo, bg=v.FUNDO)
+        cab.pack(anchor="w", fill="x")
+        self.menu_btn = v.Botao(cab, "", self.abrir_menu, icone="\ue700", largura=44, fundo=v.FUNDO)
+        self.menu_btn.pack(side="left", padx=(0, 12))
+        tk.Label(cab, text="Controle do tablet", bg=v.FUNDO, fg=v.TEXTO,
+                 font=(v.LETRA + " Semibold", 17)).pack(side="left")
         linha = tk.Frame(topo, bg=v.FUNDO)
         linha.pack(anchor="w", fill="x")
         self.sinal = tk.Label(linha, text="\u25cf", bg=v.FUNDO, fg=v.INATIVO, font=(v.LETRA, 11))
@@ -482,13 +494,24 @@ class Janela(tk.Tk):
         self.andamento = ttk.Progressbar(self, style="Fina.Horizontal.TProgressbar", mode="determinate")
         self.andamento.pack(fill="x", padx=20)
 
-        corpo = tk.Frame(self, bg=v.FUNDO)
-        corpo.pack(fill="both", expand=True, padx=20, pady=(2, 20))
-        corpo.columnconfigure(1, weight=1)
-        corpo.rowconfigure(0, weight=1)
-        esquerda = tk.Frame(corpo, bg=v.FUNDO)
+        self.corpo = tk.Frame(self, bg=v.FUNDO)
+        self.corpo.pack(fill="both", expand=True, padx=20, pady=(2, 20))
+        self.telas = {}
+        self.tela_atual = None
+        self.montar_inicio()
+        self.montar_controles()
+        self.montar_ias()
+        self.montar_github()
+        self.mostrar_tela("inicio")
+
+    def montar_inicio(self):
+        tela = tk.Frame(self.corpo, bg=v.FUNDO)
+        self.telas["inicio"] = tela
+        tela.columnconfigure(1, weight=1)
+        tela.rowconfigure(0, weight=1)
+        esquerda = tk.Frame(tela, bg=v.FUNDO)
         esquerda.grid(row=0, column=0, sticky="n")
-        direita = tk.Frame(corpo, bg=v.FUNDO)
+        direita = tk.Frame(tela, bg=v.FUNDO)
         direita.grid(row=0, column=1, sticky="nsew", padx=(14, 0))
 
         self.grade(esquerda, "Aplicativos", 2, [
@@ -540,6 +563,171 @@ class Janela(tk.Tk):
         self.registro.pack(side="left", fill="both", expand=True)
         self.registro.tag_configure("hora", foreground=v.APAGADO)
         self.registro.tag_configure("erro", foreground=v.VERMELHO)
+
+    def abrir_menu(self):
+        m = tk.Menu(self, tearoff=0, bg=v.CARTAO, fg=v.TEXTO, activebackground=v.BOTAO_SOBRE,
+                    activeforeground=v.TEXTO, bd=0, relief="flat", font=(v.LETRA, 10))
+        for nome, rotulo in (("inicio", "Painel Inicial"), ("controles", "Controles"),
+                             ("ias", "Consumo das IAs"), ("github", "GitHub")):
+            m.add_command(label=rotulo, command=lambda n=nome: self.mostrar_tela(n))
+        m.tk_popup(self.menu_btn.winfo_rootx(),
+                   self.menu_btn.winfo_rooty() + self.menu_btn.winfo_height())
+
+    def mostrar_tela(self, nome):
+        if self.tela_atual == nome:
+            return
+        if self.tela_atual:
+            self.telas[self.tela_atual].pack_forget()
+        self.tela_atual = nome
+        self.telas[nome].pack(fill="both", expand=True)
+        if nome == "ias":
+            self.atualizar_ias()
+        elif nome == "github":
+            self.atualizar_github()
+
+    def montar_controles(self):
+        tela = tk.Frame(self.corpo, bg=v.FUNDO)
+        self.telas["controles"] = tela
+        c, area = v.cartao(tela, "M\u00eddia e volume")
+        c.pack(fill="x", pady=(0, 14))
+        self.grade_acoes(area, MIDIA)
+        c, area = v.cartao(tela, "Atalhos do PC")
+        c.pack(fill="x", pady=(0, 14))
+        self.grade_acoes(area, ATALHOS_PC)
+        c, area = v.cartao(tela, "Bot\u00f5es personalizados")
+        c.pack(fill="x")
+        topo = tk.Frame(area, bg=v.CARTAO)
+        topo.pack(fill="x")
+        tk.Label(topo, text="Atalhos que voc\u00ea cria: um nome e as teclas ou o aplicativo que ele abre.",
+                 bg=v.CARTAO, fg=v.APAGADO, font=(v.LETRA, 9)).pack(side="left")
+        v.Botao(topo, "Personalizar", self.abrir_editor, icone="\ue713", largura=150,
+                fundo=v.CARTAO).pack(side="right")
+        self.area_personalizados = tk.Frame(area, bg=v.CARTAO)
+        self.area_personalizados.pack(fill="x", pady=(12, 0))
+        self.render_personalizados()
+
+    def grade_acoes(self, area, itens, colunas=3, largura=150):
+        for i, (texto, acao, icone) in enumerate(itens):
+            v.Botao(area, texto, lambda a=acao: self.acionar(a), icone=icone, largura=largura).grid(
+                row=i // colunas, column=i % colunas,
+                padx=(0 if i % colunas == 0 else 8, 0), pady=(0 if i < colunas else 8, 0))
+
+    @staticmethod
+    def acionar(acao):
+        def faz():
+            try:
+                if acao in pnl.TECLAS:
+                    pnl.apertar(acao)
+                elif acao in pnl.ACOES:
+                    pnl.ACOES[acao]()
+            except Exception:
+                pass
+        threading.Thread(target=faz, daemon=True).start()
+
+    @staticmethod
+    def acionar_personalizado(b):
+        threading.Thread(target=lambda: pnl.executar_botao(b), daemon=True).start()
+
+    def render_personalizados(self):
+        for w in self.area_personalizados.winfo_children():
+            w.destroy()
+        botoes = pnl.ler_botoes()
+        if not botoes:
+            tk.Label(self.area_personalizados, text="Nenhum bot\u00e3o personalizado ainda.",
+                     bg=v.CARTAO, fg=v.APAGADO, font=(v.LETRA, 10)).pack(anchor="w")
+            return
+        for i, b in enumerate(botoes):
+            v.Botao(self.area_personalizados, b["nome"],
+                    lambda bb=b: self.acionar_personalizado(bb), largura=150).grid(
+                row=i // 3, column=i % 3, padx=(0 if i % 3 == 0 else 8, 0), pady=(0 if i < 3 else 8, 0))
+
+    def abrir_editor(self):
+        EditorBotoes(self, self.render_personalizados)
+
+    def montar_ias(self):
+        tela = tk.Frame(self.corpo, bg=v.FUNDO)
+        self.telas["ias"] = tela
+        c, area = v.cartao(tela, "Consumo das IAs no PC")
+        c.pack(fill="both", expand=True)
+        self.area_ias = tk.Frame(area, bg=v.CARTAO)
+        self.area_ias.pack(fill="both", expand=True)
+        tk.Label(self.area_ias, text="Lendo\u2026", bg=v.CARTAO, fg=v.APAGADO,
+                 font=(v.LETRA, 10)).pack(anchor="w")
+
+    def atualizar_ias(self):
+        if self.tela_atual != "ias":
+            return
+
+        def ler():
+            try:
+                dados = pnl.consumo_ias()
+            except Exception:
+                dados = []
+            self.fila.put(("ias", dados, None))
+        threading.Thread(target=ler, daemon=True).start()
+        self.after(3000, self.atualizar_ias)
+
+    def render_ias(self, lista):
+        for w in self.area_ias.winfo_children():
+            w.destroy()
+        if not lista:
+            tk.Label(self.area_ias, text="Nenhum app de IA em execu\u00e7\u00e3o agora.",
+                     bg=v.CARTAO, fg=v.APAGADO, font=(v.LETRA, 10)).pack(anchor="w")
+            return
+        for a in lista:
+            linha = tk.Frame(self.area_ias, bg=v.CARTAO)
+            linha.pack(fill="x", pady=3)
+            tk.Label(linha, text=a["nome"], bg=v.CARTAO, fg=v.TEXTO,
+                     font=(v.LETRA + " Semibold", 10)).pack(side="left")
+            tk.Label(linha, text="%s%% CPU \u00b7 %d MB" % (str(a["cpu"]).replace(".", ","), a["ram_mb"]),
+                     bg=v.CARTAO, fg=v.APAGADO, font=(v.LETRA, 10)).pack(side="right")
+
+    def montar_github(self):
+        tela = tk.Frame(self.corpo, bg=v.FUNDO)
+        self.telas["github"] = tela
+        c, area = v.cartao(tela, "Reposit\u00f3rios no GitHub")
+        c.pack(fill="both", expand=True)
+        caixa = tk.Frame(area, bg=v.CAMPO, padx=10, pady=8)
+        caixa.pack(fill="both", expand=True)
+        self.lista_github = tk.Text(caixa, height=12, width=20, state="disabled", wrap="none",
+                                    font=(v.LETRA, 10), bg=v.CAMPO, fg=v.TEXTO, bd=0, highlightthickness=0,
+                                    spacing3=4, selectbackground=v.BOTAO_SOBRE, selectforeground=v.TEXTO)
+        barra = ttk.Scrollbar(caixa, style="Escura.Vertical.TScrollbar", command=self.lista_github.yview)
+        self.lista_github.configure(yscrollcommand=barra.set)
+        barra.pack(side="right", fill="y")
+        self.lista_github.pack(side="left", fill="both", expand=True)
+        self.lista_github.tag_configure("sub", foreground=v.APAGADO)
+        self.lista_github.tag_configure("pr", foreground=v.AMARELO)
+
+    def atualizar_github(self):
+        if self.tela_atual != "github":
+            return
+
+        def ler():
+            try:
+                g = painel_http("/dados").get("github")
+            except Exception:
+                g = {"erro": True}
+            self.fila.put(("github", g, None))
+        threading.Thread(target=ler, daemon=True).start()
+        self.after(30000, self.atualizar_github)
+
+    def render_github(self, g):
+        self.lista_github.configure(state="normal")
+        self.lista_github.delete("1.0", "end")
+        if not g or g.get("erro") or not g.get("repos"):
+            self.lista_github.insert("end", "N\u00e3o foi poss\u00edvel consultar o GitHub.\n"
+                                     "O painel do PC precisa estar aberto.", "sub")
+        else:
+            for r in g["repos"]:
+                self.lista_github.insert("end", ("\U0001f512 " if r.get("privado") else "") + r["nome"])
+                if r.get("prs"):
+                    self.lista_github.insert("end", "  %d PR" % r["prs"], "pr")
+                self.lista_github.insert("end", "   " + r.get("quando", ""), "sub")
+                self.lista_github.insert("end", "\n   " + (r.get("autor") or "\u2014") + "\n", "sub")
+            if g.get("atualizado"):
+                self.lista_github.insert("end", "\nAtualizado \u00e0s " + g["atualizado"], "sub")
+        self.lista_github.configure(state="disabled")
 
     def grade(self, pai, titulo, colunas, itens):
         c, area = v.cartao(pai, titulo)
@@ -636,6 +824,10 @@ class Janela(tk.Tk):
                     self.after_idle(depois, valor)
                 else:
                     self.anotar(valor)
+            elif tipo == "ias":
+                self.render_ias(valor)
+            elif tipo == "github":
+                self.render_github(valor)
             else:
                 conectou = valor[0] if valor[0] != self.modo else None
                 self.modo = valor[0]
@@ -726,6 +918,169 @@ class Janela(tk.Tk):
         if v.Dialogo.perguntar(self, "Reiniciar o tablet", "Reiniciar o tablet agora? Depois que ele ligar, "
                                "mantenha o cabo e clique em Configurar tudo.", "Reiniciar", "perigo"):
             self.rodar("Reiniciando o tablet", lambda: adb("reboot") and None)
+
+
+class EditorBotoes(tk.Toplevel):
+    """Cria, edita e remove os botoes personalizados, salvos em botoes.json."""
+
+    def __init__(self, pai, ao_salvar):
+        super().__init__(pai, bg=v.FUNDO, padx=22, pady=18)
+        self.withdraw()
+        self.title("Personalizar bot\u00f5es")
+        self.resizable(False, False)
+        self.transient(pai)
+        self.ao_salvar = ao_salvar
+        self.botoes = pnl.ler_botoes()
+        self.editando = None
+
+        corpo = tk.Frame(self, bg=v.FUNDO)
+        corpo.pack(fill="both")
+        esq = tk.Frame(corpo, bg=v.FUNDO)
+        esq.pack(side="left", fill="y", padx=(0, 18))
+        tk.Label(esq, text="Seus bot\u00f5es", bg=v.FUNDO, fg=v.APAGADO,
+                 font=(v.LETRA + " Semibold", 10)).pack(anchor="w", pady=(0, 6))
+        caixa = tk.Frame(esq, bg=v.CAMPO, padx=4, pady=4)
+        caixa.pack(fill="both", expand=True)
+        self.lista = tk.Listbox(caixa, height=8, width=20, bg=v.CAMPO, fg=v.TEXTO, font=(v.LETRA, 10),
+                                bd=0, highlightthickness=0, activestyle="none", selectbackground=v.BOTAO_SOBRE,
+                                selectforeground=v.TEXTO, exportselection=False)
+        self.lista.pack(fill="both", expand=True)
+        self.lista.bind("<<ListboxSelect>>", self.selecionar)
+        v.Botao(esq, "Novo bot\u00e3o", self.novo, largura=150, fundo=v.FUNDO).pack(fill="x", pady=(8, 0))
+
+        form = tk.Frame(corpo, bg=v.FUNDO)
+        form.pack(side="left", fill="both")
+        self.nome = self._campo(form, "Nome")
+        tk.Label(form, text="Tipo", bg=v.FUNDO, fg=v.APAGADO, font=(v.LETRA, 10)).pack(anchor="w", pady=(10, 0))
+        self.tipo = tk.StringVar(value="teclas")
+        for val, rot in (("teclas", "Teclas de atalho"), ("app", "Abrir um aplicativo")):
+            tk.Radiobutton(form, text=rot, value=val, variable=self.tipo, command=self.mudar_tipo,
+                           bg=v.FUNDO, fg=v.TEXTO, selectcolor=v.CAMPO, activebackground=v.FUNDO,
+                           activeforeground=v.TEXTO, font=(v.LETRA, 10), anchor="w",
+                           highlightthickness=0, bd=0).pack(anchor="w")
+        self.rotulo_valor = tk.Label(form, bg=v.FUNDO, fg=v.APAGADO, font=(v.LETRA, 10))
+        self.rotulo_valor.pack(anchor="w", pady=(10, 2))
+        linha_valor = tk.Frame(form, bg=v.FUNDO)
+        linha_valor.pack(anchor="w", fill="x")
+        self.valor = tk.Entry(linha_valor, width=26, bg=v.CAMPO, fg=v.TEXTO, insertbackground=v.TEXTO, bd=0,
+                              highlightthickness=1, highlightbackground=v.BOTAO, highlightcolor=v.FOCO,
+                              font=(v.LETRA, 10))
+        self.valor.pack(side="left", ipady=5, ipadx=6)
+        self.procurar = v.Botao(linha_valor, "Procurar", self.escolher_app, largura=110, fundo=v.FUNDO)
+        self.dica = tk.Label(form, bg=v.FUNDO, fg=v.INATIVO, font=(v.LETRA, 9), justify="left", wraplength=300)
+        self.dica.pack(anchor="w", pady=(6, 0))
+
+        rodape = tk.Frame(self, bg=v.FUNDO)
+        rodape.pack(fill="x", pady=(16, 0))
+        v.Botao(rodape, "Fechar", self.destroy, largura=100, fundo=v.FUNDO).pack(side="right")
+        v.Botao(rodape, "Salvar", self.salvar, tipo="principal", largura=120, fundo=v.FUNDO).pack(
+            side="right", padx=8)
+        self.botao_remover = v.Botao(rodape, "Remover", self.remover, tipo="perigo", largura=110, fundo=v.FUNDO)
+        self.botao_remover.pack(side="left")
+
+        self.recarregar_lista()
+        self.novo()
+        self.bind("<Escape>", lambda e: self.destroy())
+        self.update_idletasks()
+        x = pai.winfo_rootx() + (pai.winfo_width() - self.winfo_reqwidth()) // 2
+        y = pai.winfo_rooty() + (pai.winfo_height() - self.winfo_reqheight()) // 3
+        self.geometry("+%d+%d" % (max(x, 0), max(y, 0)))
+        v.barra_escura(self)
+        self.deiconify()
+        self.grab_set()
+        self.nome.focus_set()
+
+    def _campo(self, pai, rotulo):
+        tk.Label(pai, text=rotulo, bg=v.FUNDO, fg=v.APAGADO, font=(v.LETRA, 10)).pack(anchor="w")
+        e = tk.Entry(pai, width=32, bg=v.CAMPO, fg=v.TEXTO, insertbackground=v.TEXTO, bd=0,
+                     highlightthickness=1, highlightbackground=v.BOTAO, highlightcolor=v.FOCO, font=(v.LETRA, 10))
+        e.pack(anchor="w", ipady=5, ipadx=6, pady=(2, 0))
+        return e
+
+    def mudar_tipo(self):
+        if self.tipo.get() == "app":
+            self.rotulo_valor.configure(text="Aplicativo, caminho ou endere\u00e7o")
+            self.dica.configure(text="Ex.: notepad, C:\\Pasta\\app.exe ou https://site.com. "
+                                     "Use Procurar para escolher um programa.")
+            self.procurar.pack(side="left", padx=(8, 0))
+        else:
+            self.rotulo_valor.configure(text="Teclas, separadas por +")
+            self.dica.configure(text="Ex.: ctrl+c, ctrl+shift+s, alt+tab, win+d, f5.")
+            self.procurar.pack_forget()
+
+    def escolher_app(self):
+        caminho = filedialog.askopenfilename(parent=self, title="Escolha o programa",
+                                             filetypes=[("Programas", "*.exe"), ("Todos os arquivos", "*.*")])
+        if caminho:
+            self.valor.delete(0, "end")
+            self.valor.insert(0, caminho)
+
+    def recarregar_lista(self):
+        self.lista.delete(0, "end")
+        for b in self.botoes:
+            self.lista.insert("end", b["nome"])
+
+    def novo(self):
+        self.editando = None
+        self.lista.selection_clear(0, "end")
+        self.nome.delete(0, "end")
+        self.valor.delete(0, "end")
+        self.tipo.set("teclas")
+        self.mudar_tipo()
+
+    def selecionar(self, _=None):
+        sel = self.lista.curselection()
+        if not sel:
+            return
+        b = self.botoes[sel[0]]
+        self.editando = b["id"]
+        self.nome.delete(0, "end")
+        self.nome.insert(0, b["nome"])
+        self.tipo.set(b["tipo"])
+        self.mudar_tipo()
+        self.valor.delete(0, "end")
+        self.valor.insert(0, b["valor"])
+
+    def salvar(self):
+        nome = self.nome.get().strip()
+        valor = self.valor.get().strip()
+        if not nome or not valor:
+            v.Dialogo.perguntar(self, "Personalizar bot\u00f5es",
+                                "Preencha o nome e as teclas ou o aplicativo.", "Entendi", tipo="normal")
+            return
+        if self.tipo.get() == "teclas" and pnl.codigos_combo(valor) is None:
+            v.Dialogo.perguntar(self, "Personalizar bot\u00f5es",
+                                "N\u00e3o reconheci essas teclas. Use nomes como ctrl, shift, alt, win, f5 "
+                                "ou letras, separados por +.", "Entendi", tipo="normal")
+            return
+        dados = {"nome": nome, "tipo": self.tipo.get(), "valor": valor}
+        if self.editando:
+            for b in self.botoes:
+                if b["id"] == self.editando:
+                    b.update(dados)
+                    break
+        else:
+            usados = {b["id"] for b in self.botoes}
+            k = 1
+            while ("cb-%d" % k) in usados:
+                k += 1
+            dados["id"] = "cb-%d" % k
+            self.botoes.append(dados)
+        self._gravar()
+        self.recarregar_lista()
+        self.novo()
+
+    def remover(self):
+        if not self.editando:
+            return
+        self.botoes = [b for b in self.botoes if b["id"] != self.editando]
+        self._gravar()
+        self.recarregar_lista()
+        self.novo()
+
+    def _gravar(self):
+        pnl.ARQUIVO_BOTOES.write_text(json.dumps(self.botoes, ensure_ascii=False, indent=2), encoding="utf-8")
+        self.ao_salvar()
 
 
 if __name__ == "__main__":
