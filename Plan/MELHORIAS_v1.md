@@ -15,7 +15,7 @@ Melhorias planejadas para o projeto `TabletSamsung`, por prioridade. Revisado em
 | :--- | :--- | :--- | :--- | :--- |
 | Prioridade 1 | Carga unificada no PC, alerta ≥ 45 °C e tendência da tensão | Commit `912b91d` | Antigravity | Aprovado |
 | Organização | Versionamento para `MELHORIAS_v1.md` e criação de `Plan/Resolved/` | [PR #1](https://github.com/CGuia/TabletSamsungP1000/pull/1) (`chore/plan-melhorias-v1`) | Antigravity | Aprovado |
-| Funcionalidade | Menu no painel (Painel Inicial / Controles / GitHub) e consumo de CPU/RAM das IAs no PC | [PR #2](https://github.com/CGuia/TabletSamsungP1000/pull/2) (`claude/menu-painel-consumo-ias`) | Claude | Pendente |
+| Funcionalidade | Menu no painel (Painel Inicial / Controles / GitHub) e consumo de CPU/RAM das IAs no PC | [PR #2](https://github.com/CGuia/TabletSamsungP1000/pull/2) (`claude/menu-painel-consumo-ias`) | Claude | Aprovado |
 
 ---
 
