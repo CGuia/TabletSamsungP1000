@@ -78,6 +78,9 @@ kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 kernel32.GetTickCount64.restype = ctypes.c_ulonglong
 user32 = ctypes.WinDLL("user32")
 user32.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]
+user32.LockWorkStation.restype = wintypes.BOOL
+user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.SendMessageW.restype = ctypes.c_ssize_t
 kernel32.OpenProcess.restype = wintypes.HANDLE
 kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 kernel32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
@@ -376,6 +379,23 @@ def apertar(acao):
     for _ in range(vezes):
         user32.keybd_event(tecla, 0, 1, 0)  # 1 = tecla estendida
         user32.keybd_event(tecla, 0, 3, 0)  # 3 = estendida + soltar
+
+
+def atalho(*codigos):
+    for c in codigos:
+        user32.keybd_event(c, 0, 0, 0)
+    for c in reversed(codigos):
+        user32.keybd_event(c, 0, 2, 0)
+
+
+ACOES = {
+    "travar-pc": user32.LockWorkStation,
+    "apagar-tela": lambda: user32.SendMessageW(0xFFFF, 0x0112, 0xF170, 2),
+    "area-trabalho": lambda: atalho(0x5B, 0x44),  # Win + D
+    "trocar-janela": lambda: atalho(0x12, 0x09),  # Alt + Tab
+    "gerenciador": lambda: subprocess.Popen(["taskmgr.exe"], creationflags=SEM_JANELA),
+    "github-pc": lambda: os.startfile("https://github.com/" + USUARIO_GITHUB),
+}
 
 
 def avisos_ligados():
@@ -682,6 +702,14 @@ td{padding:0 4px;vertical-align:top}
 <td><div class="botao" id="tocar"><canvas width="39" height="39"></canvas>Tocar/Pausar</div></td>
 <td><div class="botao" id="proxima"><canvas width="39" height="39"></canvas>Pr&oacute;xima</div></td>
 </tr></table>
+<table id="botoes-pc" style="margin-top:8px"><tr>
+<td><div class="botao" id="area-trabalho"><canvas width="39" height="39"></canvas>Desktop</div></td>
+<td><div class="botao" id="trocar-janela"><canvas width="39" height="39"></canvas>Janelas</div></td>
+<td><div class="botao" id="gerenciador"><canvas width="39" height="39"></canvas>Tarefas</div></td>
+<td><div class="botao" id="github-pc"><canvas width="39" height="39"></canvas>GitHub</div></td>
+<td><div class="botao" id="apagar-tela"><canvas width="39" height="39"></canvas>Apagar tela</div></td>
+<td><div class="botao" id="travar-pc"><canvas width="39" height="39"></canvas>Travar PC</div></td>
+</tr></table>
 </div>
 <div id="tela-ias" class="tela">
 <div id="ias" class="cartao"></div>
@@ -720,7 +748,13 @@ var ICONES={
   'mudo':function(c){alto(c);c.beginPath();c.moveTo(15.5,9);c.lineTo(21,15);c.moveTo(21,9);c.lineTo(15.5,15);c.stroke();},
   'anterior':function(c){c.fillRect(4,5,2.5,14);seta(c,18.5,-1);},
   'proxima':function(c){c.fillRect(17.5,5,2.5,14);seta(c,5.5,1);},
-  'tocar':function(c){seta(c,2.5,1);c.fillRect(14.5,5,2.8,14);c.fillRect(19.2,5,2.8,14);}
+  'tocar':function(c){seta(c,2.5,1);c.fillRect(14.5,5,2.8,14);c.fillRect(19.2,5,2.8,14);},
+  'area-trabalho':function(c){c.strokeRect(3,5,18,12);c.beginPath();c.moveTo(8,20);c.lineTo(16,20);c.stroke();},
+  'trocar-janela':function(c){c.strokeRect(3,7,12,11);c.strokeRect(9,4,12,11);},
+  'gerenciador':function(c){c.beginPath();c.moveTo(3,13);c.lineTo(7,13);c.lineTo(10,6);c.lineTo(14,18);c.lineTo(17,11);c.lineTo(21,11);c.stroke();},
+  'github-pc':function(c){c.beginPath();c.arc(7,6,2.2,0,Math.PI*2);c.arc(7,18,2.2,0,Math.PI*2);c.arc(17,10,2.2,0,Math.PI*2);c.fill();c.beginPath();c.moveTo(7,8);c.lineTo(7,16);c.moveTo(7,13);c.lineTo(17,12);c.stroke();},
+  'apagar-tela':function(c){c.beginPath();c.arc(13,12,7,0.4,5.2,false);c.stroke();},
+  'travar-pc':function(c){c.strokeRect(5,11,14,9);c.beginPath();c.arc(12,11,4,Math.PI,0,false);c.stroke();}
 };
 function prepararBotao(id){
   var b=el(id),c=b.getElementsByTagName('canvas')[0].getContext('2d');
@@ -1014,11 +1048,14 @@ class Painel(BaseHTTPRequestHandler):
                 self.responder(400, "text/plain", b"pedido invalido")
                 return
             self.responder_json({"id": numero})
-        elif acao not in TECLAS:
-            self.responder(404, "text/plain; charset=utf-8", "Não encontrado".encode("utf-8"))
-        else:
+        elif acao in TECLAS:
             apertar(acao)
             self.responder(200, "text/plain", b"ok")
+        elif acao in ACOES:
+            ACOES[acao]()
+            self.responder(200, "text/plain", b"ok")
+        else:
+            self.responder(404, "text/plain; charset=utf-8", "Não encontrado".encode("utf-8"))
 
     def do_GET(self):
         if not (self.ip_permitido() and self.host_permitido()):

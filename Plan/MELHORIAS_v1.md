@@ -16,6 +16,7 @@ Melhorias planejadas para o projeto `TabletSamsung`, por prioridade. Revisado em
 | Prioridade 1 | Carga unificada no PC, alerta ≥ 45 °C e tendência da tensão | Commit `912b91d` | Antigravity | Aprovado |
 | Organização | Versionamento para `MELHORIAS_v1.md` e criação de `Plan/Resolved/` | [PR #1](https://github.com/CGuia/TabletSamsungP1000/pull/1) (`chore/plan-melhorias-v1`) | Antigravity | Aprovado |
 | Funcionalidade | Menu no painel (Painel Inicial / Controles / GitHub) e consumo de CPU/RAM das IAs no PC | [PR #2](https://github.com/CGuia/TabletSamsungP1000/pull/2) (`claude/menu-painel-consumo-ias`) | Claude | Aprovado |
+| Funcionalidade | 6 novos botões de atalho do PC na tela Controles (`Desktop`, `Janelas`, `Tarefas`, `GitHub`, `Apagar tela`, `Travar PC`) | Local (aguardando PR) | Antigravity | Aguardando aprovação |
 
 ---
 
@@ -28,6 +29,7 @@ Melhorias planejadas para o projeto `TabletSamsung`, por prioridade. Revisado em
 - **Velocidade de carga unificada no PC**: `controle/controle.py` agora usa `Carga` (`painel/painel.py`) tanto via cabo quanto via Wi-Fi, substituindo a regra antiga de 20 minutos do `Medidor`.
 - **Aviso de temperatura alta**: alerta quando a bateria atinge 45,0 °C ou mais (`quente`), com destaque em vermelho no painel e no `Bateria` (`controle/visual.py`) e registro em Atividade (`controle/controle.py`).
 - **Tendência da tensão**: histórico curto (`volts_hist`, até 24 pontos a cada 30 s) e indicador (`↑`/`↓`/`→` + minigráfico em `<canvas>` no painel e no `visual.py`).
+- **Novos botões na tela Controles**: adicionados 6 atalhos do Windows (`area-trabalho`, `trocar-janela`, `gerenciador`, `github-pc`, `apagar-tela`, `travar-pc`) em `ACOES` (`painel/painel.py`) com ícones em `<canvas>` compatíveis com Android 2.x.
 
 ---
 
