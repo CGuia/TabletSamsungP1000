@@ -9,6 +9,7 @@ alguns aplicativos, e tem botões de volume e mídia que só o tablet pode usar.
 """
 import argparse
 import ctypes
+import csv
 import hashlib
 import hmac
 import ipaddress
@@ -47,7 +48,18 @@ APPS_AVISOS = [
     ("Google.Antigravity", "Antigravity"),
     ("com.google.antigravity", "Antigravity"),
 ]
-MAX_AVISOS = 4
+# nome do processo no Windows (sem .exe, minúsculo; prefixo basta) -> nome mostrado no painel.
+# "Grok Build" segue o apelido que o Cursor já tem nas notificações (APPS_AVISOS).
+APPS_CONSUMO = [
+    ("Claude", ("claude",)),
+    ("Grok Build", ("cursor",)),
+    ("Antigravity", ("antigravity",)),
+    ("ChatGPT", ("chatgpt",)),
+    ("Copilot", ("copilotapp",)),
+]
+USUARIO_GITHUB = "CGuia"
+INTERVALO_GITHUB = 300  # segundos entre consultas ao GitHub
+MAX_AVISOS = 8
 BANCO_AVISOS = pathlib.Path(os.environ["LOCALAPPDATA"], "Microsoft/Windows/Notifications/wpndatabase.db")
 # ação -> (código da tecla de mídia do Windows, quantas vezes apertar)
 TECLAS = {
@@ -66,6 +78,12 @@ kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 kernel32.GetTickCount64.restype = ctypes.c_ulonglong
 user32 = ctypes.WinDLL("user32")
 user32.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]
+kernel32.OpenProcess.restype = wintypes.HANDLE
+kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+kernel32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+SEM_JANELA = 0x08000000  # CREATE_NO_WINDOW
+NUCLEOS = os.cpu_count() or 1
 
 
 class MemoryStatus(ctypes.Structure):
@@ -410,6 +428,144 @@ def coletar(antes, depois):
     }
 
 
+# --- consumo de CPU e memória dos aplicativos de IA no PC ---
+_proc_antes = {"t": 0.0, "pids": {}}
+
+
+def _ticks_processo(pid):
+    """Tempo de CPU (núcleo + usuário, em unidades de 100 ns) de um processo, ou None."""
+    h = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None
+    try:
+        cria, sai, nucleo, usuario = (wintypes.FILETIME() for _ in range(4))
+        if not kernel32.GetProcessTimes(h, ctypes.byref(cria), ctypes.byref(sai),
+                                        ctypes.byref(nucleo), ctypes.byref(usuario)):
+            return None
+        return sum((t.dwHighDateTime << 32) | t.dwLowDateTime for t in (nucleo, usuario))
+    finally:
+        kernel32.CloseHandle(h)
+
+
+def _processos():
+    """{nome base minúsculo: [(pid, memória em KB), ...]} de todos os processos."""
+    saida = subprocess.run(["tasklist", "/fo", "csv", "/nh"], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", creationflags=SEM_JANELA).stdout
+    tudo = {}
+    for campos in csv.reader(saida.splitlines()):
+        if len(campos) < 5:
+            continue
+        nome = campos[0].rsplit(".", 1)[0].lower()
+        try:
+            pid = int(campos[1])
+        except ValueError:
+            continue
+        kb = int(re.sub(r"\D", "", campos[4]) or 0)
+        tudo.setdefault(nome, []).append((pid, kb))
+    return tudo
+
+
+def consumo_ias():
+    """Lista de {nome, cpu (% do total), ram_mb} dos apps de IA que estão rodando."""
+    try:
+        procs = _processos()
+    except OSError:
+        return []
+    agora = time.monotonic()
+    ticks_agora, grupos = {}, []
+    for amigo, prefixos in APPS_CONSUMO:
+        pids, ram = [], 0
+        for nome, lista in procs.items():
+            if any(nome.startswith(pre) for pre in prefixos):
+                for pid, kb in lista:
+                    pids.append(pid)
+                    ram += kb
+        if pids:
+            for pid in pids:
+                tk = _ticks_processo(pid)
+                if tk is not None:
+                    ticks_agora[pid] = tk
+            grupos.append((amigo, pids, ram))
+    dt = agora - _proc_antes["t"]
+    antes = _proc_antes["pids"]
+    lista = []
+    for amigo, pids, ram in grupos:
+        if _proc_antes["t"] and dt > 0:
+            delta = sum(ticks_agora[p] - antes[p] for p in pids if p in antes and p in ticks_agora)
+            cpu = max(0.0, delta * 1e-7 / dt / NUCLEOS * 100)
+        else:
+            cpu = 0.0
+        lista.append({"nome": amigo, "cpu": round(cpu, 1), "ram_mb": round(ram / 1024)})
+    _proc_antes["t"], _proc_antes["pids"] = agora, ticks_agora
+    lista.sort(key=lambda x: x["cpu"], reverse=True)
+    return lista
+
+
+# --- consulta aos repositórios do GitHub, atualizada de tempos em tempos ---
+github = {"repos": [], "erro": None, "atualizado": None}
+
+
+def _gh(args, limite=60):
+    return subprocess.run(["gh"] + args, capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", creationflags=SEM_JANELA, timeout=limite)
+
+
+def quando_relativo(iso):
+    """ISO em UTC -> texto curto em português (agora, há 3 h, ontem, 14/12)."""
+    try:
+        quando = time.mktime(time.strptime(iso, "%Y-%m-%dT%H:%M:%SZ")) - time.timezone
+    except (ValueError, TypeError):
+        return ""
+    seg = time.time() - quando
+    if seg < 90:
+        return "agora"
+    if seg < 5400:
+        return "há %d min" % round(seg / 60)
+    if seg < 36 * 3600:
+        return "há %d h" % round(seg / 3600)
+    dias = round(seg / 86400)
+    if dias == 1:
+        return "ontem"
+    if dias < 7:
+        return "há %d dias" % dias
+    return time.strftime("%d/%m", time.localtime(quando))
+
+
+def coletar_github():
+    r = _gh(["repo", "list", USUARIO_GITHUB, "--limit", "100", "--json", "name,pushedAt,visibility,url"])
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr.strip().splitlines()[-1] if r.stderr.strip() else "gh falhou")
+    repos = sorted(json.loads(r.stdout), key=lambda x: x["pushedAt"], reverse=True)
+    contagem = {}
+    pr = _gh(["search", "prs", "--owner", USUARIO_GITHUB, "--state", "open", "--json", "repository"])
+    if pr.returncode == 0:
+        for item in json.loads(pr.stdout):
+            nome = item["repository"]["name"]
+            contagem[nome] = contagem.get(nome, 0) + 1
+    lista = []
+    for rp in repos[:15]:
+        autor = ""
+        a = _gh(["api", "repos/%s/%s/commits?per_page=1" % (USUARIO_GITHUB, rp["name"]),
+                 "--jq", ".[0].commit.author.name"], limite=20)
+        if a.returncode == 0:
+            autor = a.stdout.strip()[:24]
+        lista.append({"nome": rp["name"], "quando": quando_relativo(rp["pushedAt"]),
+                      "autor": autor, "privado": rp["visibility"] != "PUBLIC",
+                      "prs": contagem.get(rp["name"], 0)})
+    return lista
+
+
+def laco_github():
+    while True:
+        try:
+            github["repos"], github["erro"] = coletar_github(), None
+        except Exception as erro:  # o painel segue sem o GitHub se o gh falhar
+            github["erro"] = str(erro)[:120]
+            print("Falha ao consultar o GitHub:", erro, flush=True)
+        github["atualizado"] = time.strftime("%H:%M")
+        time.sleep(INTERVALO_GITHUB)
+
+
 estado = {"todos": b"{}", "tablet": b"{}"}
 
 
@@ -423,7 +579,8 @@ def laco_coleta():
             estado["todos"] = json.dumps(dados).encode("ascii")
             with canais["tablet"].aviso:
                 carga = canais["tablet"].carga.resumo() if canais["tablet"].online() else None
-            dados.update(controle=True, avisos=avisos(), avisos_ligados=avisos_ligados(), tablet=carga)
+            dados.update(controle=True, avisos=avisos(), avisos_ligados=avisos_ligados(), tablet=carga,
+                         ias=consumo_ias(), github=dict(github))
             estado["tablet"] = json.dumps(dados).encode("ascii")
             antes = depois
         except Exception as erro:  # o painel continua no ar se uma leitura falhar
@@ -444,8 +601,10 @@ PAGINA = """<!DOCTYPE html>
 body{margin:0;padding:6px 8px 0;background:#0e1116;color:#e8ebf0;font-family:sans-serif;overflow:hidden}
 table{width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed}
 td{padding:0 4px;vertical-align:top}
-#hora{width:150px;font-size:42px;font-weight:bold;line-height:46px}
-#bateria{width:250px;padding-top:4px;white-space:nowrap;overflow:hidden}
+#menu-btn{width:42px;padding-left:0}
+#menu-btn canvas{width:30px;height:30px;margin-top:9px}
+#hora{width:132px;font-size:42px;font-weight:bold;line-height:46px}
+#bateria{width:248px;padding-top:4px;white-space:nowrap;overflow:hidden}
 #pilha{float:left;width:38px;height:20px;margin:5px 9px 0 0;visibility:hidden}
 #bnivel{font-size:20px;line-height:23px;font-weight:bold}
 #bnivel small{font-size:13px;font-weight:normal;margin-left:6px}
@@ -454,6 +613,12 @@ td{padding:0 4px;vertical-align:top}
 #lado{text-align:right;color:#9aa4b5;font-size:13px;line-height:19px;padding-top:5px}
 #lado b{color:#e8ebf0;font-size:15px;font-weight:normal}
 #sinal{display:inline-block;width:8px;height:8px;margin-right:6px;-webkit-border-radius:4px;border-radius:4px;background:#34c77b}
+#fundo-menu{position:absolute;top:0;left:0;width:100%;height:100%;z-index:4;display:none}
+#menu{position:absolute;top:54px;left:6px;z-index:5;display:none;min-width:200px;background:#1b212b;border:1px solid #2e3746;-webkit-border-radius:10px;border-radius:10px;overflow:hidden}
+#menu .item{padding:12px 16px;font-size:15px;line-height:17px;color:#e8ebf0;border-bottom:1px solid #232933}
+#menu .item.sel{color:#8fb7ff;background:#20283400}
+.tela{display:none;height:330px;overflow:auto}
+.tela.ativa{display:block}
 .cartao{background:#171b22;border:1px solid #232933;-webkit-border-radius:10px;border-radius:10px}
 .medidor{height:138px;text-align:center;position:relative;margin-top:4px}
 .medidor canvas{width:96px;height:96px;margin-top:7px}
@@ -465,20 +630,49 @@ td{padding:0 4px;vertical-align:top}
 .disco b{color:#e8ebf0;font-size:12px;margin-right:2px}
 .trilho{height:4px;margin-top:3px;background:#2a3240;-webkit-border-radius:2px;border-radius:2px}
 .cheio{height:4px;-webkit-border-radius:2px;border-radius:2px}
-#botoes{display:none;margin-top:8px}
+#botoes{margin-top:2px}
 .botao{height:50px;background:#232a35;border:1px solid #2e3746;-webkit-border-radius:10px;border-radius:10px;text-align:center;font-size:11px;line-height:13px;color:#c6cdd9}
 .botao canvas{display:block;width:26px;height:26px;margin:5px auto 1px}
 .botao.toque{background:#36425a}
 .botao.ok{background:#1f5f40;border-color:#34c77b}
 .botao.erro{background:#5c2a2a;border-color:#ff7b6b}
-#avisos{margin:7px 4px 0;padding:4px 10px;font-size:13px;line-height:20px}
+#avisos{margin:8px 2px 0;padding:6px 12px;font-size:14px;line-height:23px}
 #avisos div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #avisos b{color:#8fb7ff}
 #avisos span{color:#9aa4b5}
+#ias{margin-top:10px;padding:6px 12px 8px}
+#ias .tit{font-size:13px;font-weight:bold;color:#9aa4b5;margin:2px 0 6px}
+#ias .linha{margin-bottom:7px}
+#ias .nm{font-size:13px;font-weight:bold}
+#ias .vl{float:right;font-size:12px;color:#9aa4b5}
+#ias .vazio{font-size:13px;color:#9aa4b5;padding:4px 0}
+#github{padding:2px 2px 8px}
+.repos{table-layout:auto}
+.repos td{padding:7px 6px;border-bottom:1px solid #1d232c;vertical-align:top}
+.rn{font-size:14px;line-height:17px}
+.rsub{font-size:11px;color:#9aa4b5;margin-top:2px}
+.rq{font-size:12px;color:#9aa4b5;text-align:right;white-space:nowrap;width:70px}
+.pr{color:#e0a63a;font-size:11px;margin-left:5px}
+.rod{font-size:11px;color:#9aa4b5;padding:7px 6px 0}
+.vazio{font-size:13px;color:#9aa4b5;padding:12px 6px}
 </style></head><body>
-<table><tr><td id="hora">--:--</td><td id="bateria"><canvas id="pilha" width="57" height="30"></canvas><div id="bnivel"></div><div id="btexto"></div><div id="btensao"></div></td><td id="lado"></td></tr></table>
+<table><tr>
+<td id="menu-btn"><canvas width="45" height="45"></canvas></td>
+<td id="hora">--:--</td>
+<td id="bateria"><canvas id="pilha" width="57" height="30"></canvas><div id="bnivel"></div><div id="btexto"></div><div id="btensao"></div></td>
+<td id="lado"></td></tr></table>
+<div id="fundo-menu"></div>
+<div id="menu">
+<div class="item sel" id="mi-inicio">Painel Inicial</div>
+<div class="item" id="mi-controles">Controles</div>
+<div class="item" id="mi-github">GitHub</div>
+</div>
+<div id="tela-inicio" class="tela ativa">
 <div id="medidores"></div>
 <div id="discos"></div>
+<div id="avisos" class="cartao"></div>
+</div>
+<div id="tela-controles" class="tela">
 <table id="botoes"><tr>
 <td><div class="botao" id="volume-menos"><canvas width="39" height="39"></canvas>Vol &minus;</div></td>
 <td><div class="botao" id="mudo"><canvas width="39" height="39"></canvas>Mudo</div></td>
@@ -487,9 +681,13 @@ td{padding:0 4px;vertical-align:top}
 <td><div class="botao" id="tocar"><canvas width="39" height="39"></canvas>Tocar/Pausar</div></td>
 <td><div class="botao" id="proxima"><canvas width="39" height="39"></canvas>Pr&oacute;xima</div></td>
 </tr></table>
-<div id="avisos" class="cartao"></div>
+<div id="ias" class="cartao"></div>
+</div>
+<div id="tela-github" class="tela">
+<div id="github"></div>
+</div>
 <script>
-var NOMES=['CPU','RAM','GPU','VRAM'],desenhado={},ultimo=null,versao=null;
+var NOMES=['CPU','RAM','GPU','VRAM'],desenhado={},ultimo=null,versao=null,ultimoDados=null,telaAtual='inicio';
 function el(id){return document.getElementById(id);}
 function n(v){return String(v).replace('.',',');}
 function limpo(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
@@ -531,6 +729,31 @@ function prepararBotao(id){
   b.onclick=function(){apertar(b);};
 }
 
+// menu hambúrguer
+function prepararMenu(){
+  var c=el('menu-btn').getElementsByTagName('canvas')[0].getContext('2d'),i,y=[8,15,22];
+  c.scale(45/30,45/30);c.strokeStyle='#e8ebf0';c.lineWidth=2.4;c.lineCap='round';
+  for(i=0;i<3;i++){c.beginPath();c.moveTo(6,y[i]);c.lineTo(24,y[i]);c.stroke();}
+  el('menu-btn').onclick=function(){el('menu').style.display==='block'?fecharMenu():abrirMenu();};
+  el('fundo-menu').onclick=fecharMenu;
+  el('mi-inicio').onclick=function(){mostrarTela('inicio');};
+  el('mi-controles').onclick=function(){mostrarTela('controles');};
+  el('mi-github').onclick=function(){mostrarTela('github');};
+}
+function abrirMenu(){el('menu').style.display='block';el('fundo-menu').style.display='block';}
+function fecharMenu(){el('menu').style.display='none';el('fundo-menu').style.display='none';}
+function mostrarTela(nome){
+  var t=['inicio','controles','github'],i;
+  telaAtual=nome;
+  for(i=0;i<3;i++){
+    el('tela-'+t[i]).className='tela'+(t[i]===nome?' ativa':'');
+    el('mi-'+t[i]).className='item'+(t[i]===nome?' sel':'');
+  }
+  fecharMenu();
+  if(nome==='inicio'){ultimo=null;desenhado={};}
+  if(ultimoDados){mostrar(ultimoDados);}
+}
+
 function medidor(nome,uso){
   var tela=el('m'+nome),c;
   if(desenhado[nome]===uso){return;}
@@ -557,8 +780,34 @@ function criarMedidores(quantos){
   }
   el('medidores').innerHTML=h+'</tr></table>';
 }
+function renderIAs(lista){
+  var h='<div class="tit">Consumo das IAs no PC</div>',i,a;
+  if(!lista||!lista.length){
+    el('ias').innerHTML=h+'<div class="vazio">Nenhum app de IA em execu&ccedil;&atilde;o agora.</div>';return;
+  }
+  for(i=0;i<lista.length;i++){a=lista[i];
+    h+='<div class="linha"><span class="nm">'+limpo(a.nome)+'</span><span class="vl">'+n(a.cpu)+'% CPU &middot; '+a.ram_mb+' MB</span>'+
+       '<div class="trilho"><div class="cheio" style="width:'+Math.min(a.cpu,100)+'%;background:'+cor(a.cpu)+'"></div></div></div>';
+  }
+  el('ias').innerHTML=h;
+}
+function renderGitHub(g){
+  var h,i,r;
+  if(!g){el('github').innerHTML='<div class="vazio">Carregando&hellip;</div>';return;}
+  if(g.erro||!g.repos){el('github').innerHTML='<div class="vazio">N&atilde;o foi poss&iacute;vel consultar o GitHub.</div>';return;}
+  if(!g.repos.length){el('github').innerHTML='<div class="vazio">Nenhum reposit&oacute;rio.</div>';return;}
+  h='<table class="repos">';
+  for(i=0;i<g.repos.length;i++){r=g.repos[i];
+    h+='<tr><td class="rn">'+(r.privado?'&#128274; ':'')+limpo(r.nome)+(r.prs?' <span class="pr">'+r.prs+' PR'+(r.prs>1?'s':'')+'</span>':'')+
+       '<div class="rsub">'+(r.autor?limpo(r.autor):'&mdash;')+'</div></td><td class="rq">'+limpo(r.quando)+'</td></tr>';
+  }
+  h+='</table>';
+  if(g.atualizado){h+='<div class="rod">Atualizado &agrave;s '+limpo(g.atualizado)+'</div>';}
+  el('github').innerHTML=h;
+}
 function mostrar(d){
   var h,i,k;
+  ultimoDados=d;
   if(d.versao){
     if(versao===null){versao=d.versao;}
     else if(versao!==d.versao){location.reload();return;}
@@ -581,7 +830,6 @@ function mostrar(d){
   }
   el('discos').innerHTML=h+'</tr></table>';
   el('botoes').style.display=d.controle?'table':'none';
-  el('avisos').style.display=d.controle?'block':'none';
   h='';
   if(d.controle){
     if(!d.avisos_ligados){h='<div><span>Notifica&ccedil;&otilde;es desligadas no Windows</span></div>';}
@@ -591,6 +839,9 @@ function mostrar(d){
     if(!h){h='<div><span>Nenhuma notifica&ccedil;&atilde;o</span></div>';}
   }
   el('avisos').innerHTML=h;
+  el('avisos').style.display=d.controle?'block':'none';
+  renderIAs(d.controle?d.ias:null);
+  renderGitHub(d.controle?d.github:null);
   bateria(d.tablet);
 }
 // bateria do tablet: o PC repassa o que o app informa
@@ -663,6 +914,7 @@ function atualizar(){
   x.send(null);
 }
 for(var id in ICONES){prepararBotao(id);}
+prepararMenu();
 atualizar();
 </script></body></html>
 """.encode("utf-8")
@@ -828,6 +1080,7 @@ def main():
     a = p.parse_args()
     ler_chave()
     threading.Thread(target=laco_coleta, daemon=True).start()
+    threading.Thread(target=laco_github, daemon=True).start()
     endereco = "0.0.0.0" if a.rede else "127.0.0.1"
     servidor = ThreadingHTTPServer((endereco, a.porta), Painel)
     print("Painel no ar em http://%s:%d" % (endereco, a.porta), flush=True)
