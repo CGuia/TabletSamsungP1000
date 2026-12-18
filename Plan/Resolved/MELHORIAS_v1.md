@@ -17,7 +17,7 @@ Melhorias planejadas para o projeto `TabletSamsung`, por prioridade. Revisado em
 | Organização | Versionamento para `MELHORIAS_v1.md` e criação de `Plan/Resolved/` | [PR #1](https://github.com/CGuia/TabletSamsungP1000/pull/1) (`chore/plan-melhorias-v1`) | Antigravity | Aprovado |
 | Funcionalidade | Menu no painel (Painel Inicial / Controles / GitHub) e consumo de CPU/RAM das IAs no PC | [PR #2](https://github.com/CGuia/TabletSamsungP1000/pull/2) (`claude/menu-painel-consumo-ias`) | Claude | Aprovado |
 | Funcionalidade | Botões de atalho do PC na tela Controles (6 fixos + personalizáveis), engrenagem para criar botões por nome/teclas/aplicativo, e menu hambúrguer no programa do PC com as mesmas telas | [PR #3](https://github.com/CGuia/TabletSamsungP1000/pull/3) (`claude/botoes-pc-menu-engrenagem`) | Antigravity e Claude | Aprovado |
-| Manutenção | Robustez HTTP (`/ajudante/captura`), retenção de 50 capturas e 12 testes unitários (`unittest`) | Branch `chore/robustez-testes-v1` | Antigravity | Aprovado |
+| Manutenção | Robustez HTTP (`/ajudante/captura`), retenção de 50 capturas e 12 testes unitários (`unittest`) | [PR #4](https://github.com/CGuia/TabletSamsungP1000/pull/4) (`chore/robustez-testes-v1`) | Antigravity | Aprovado |
 
 ---
 
