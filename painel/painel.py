@@ -543,7 +543,7 @@ def coletar_github():
             nome = item["repository"]["name"]
             contagem[nome] = contagem.get(nome, 0) + 1
     lista = []
-    for rp in repos[:15]:
+    for rp in repos:
         autor = ""
         a = _gh(["api", "repos/%s/%s/commits?per_page=1" % (USUARIO_GITHUB, rp["name"]),
                  "--jq", ".[0].commit.author.name"], limite=20)
@@ -640,7 +640,7 @@ td{padding:0 4px;vertical-align:top}
 #avisos div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #avisos b{color:#8fb7ff}
 #avisos span{color:#9aa4b5}
-#ias{margin-top:10px;padding:6px 12px 8px}
+#ias{margin-top:6px;padding:6px 12px 8px}
 #ias .tit{font-size:13px;font-weight:bold;color:#9aa4b5;margin:2px 0 6px}
 #ias .linha{margin-bottom:7px}
 #ias .nm{font-size:13px;font-weight:bold}
@@ -665,6 +665,7 @@ td{padding:0 4px;vertical-align:top}
 <div id="menu">
 <div class="item sel" id="mi-inicio">Painel Inicial</div>
 <div class="item" id="mi-controles">Controles</div>
+<div class="item" id="mi-ias">Consumo das IAs</div>
 <div class="item" id="mi-github">GitHub</div>
 </div>
 <div id="tela-inicio" class="tela ativa">
@@ -681,6 +682,8 @@ td{padding:0 4px;vertical-align:top}
 <td><div class="botao" id="tocar"><canvas width="39" height="39"></canvas>Tocar/Pausar</div></td>
 <td><div class="botao" id="proxima"><canvas width="39" height="39"></canvas>Pr&oacute;xima</div></td>
 </tr></table>
+</div>
+<div id="tela-ias" class="tela">
 <div id="ias" class="cartao"></div>
 </div>
 <div id="tela-github" class="tela">
@@ -738,14 +741,15 @@ function prepararMenu(){
   el('fundo-menu').onclick=fecharMenu;
   el('mi-inicio').onclick=function(){mostrarTela('inicio');};
   el('mi-controles').onclick=function(){mostrarTela('controles');};
+  el('mi-ias').onclick=function(){mostrarTela('ias');};
   el('mi-github').onclick=function(){mostrarTela('github');};
 }
 function abrirMenu(){el('menu').style.display='block';el('fundo-menu').style.display='block';}
 function fecharMenu(){el('menu').style.display='none';el('fundo-menu').style.display='none';}
 function mostrarTela(nome){
-  var t=['inicio','controles','github'],i;
+  var t=['inicio','controles','ias','github'],i;
   telaAtual=nome;
-  for(i=0;i<3;i++){
+  for(i=0;i<4;i++){
     el('tela-'+t[i]).className='tela'+(t[i]===nome?' ativa':'');
     el('mi-'+t[i]).className='item'+(t[i]===nome?' sel':'');
   }
