@@ -1,6 +1,20 @@
-# Plano de Melhorias — Painel e Controle do Tablet Samsung
+# Plano de Melhorias v1 — Painel e Controle do Tablet Samsung
+
+> **Convenção**:
+> - Os planos de melhorias são versionados em `Plan/MELHORIAS_vN.md`.
+> - Para cada alteração implementada, registrar o **PR** (ou referência do commit), o **responsável pela mudança** e o status de **aprovação do usuário** (solicitada antes de encerrar/promover).
+> - Quando todas as melhorias de uma versão estiverem implementadas e aprovadas, mover o arquivo para `Plan/Resolved/`.
 
 Melhorias planejadas para o projeto `TabletSamsung`, por prioridade. Revisado em 17/12/2026, conferindo o código e o próprio tablet.
+
+---
+
+## Registro de Alterações / PRs
+
+| Item | Descrição | PR / Ref | Responsável | Aprovação do usuário |
+| :--- | :--- | :--- | :--- | :--- |
+| Prioridade 1 | Carga unificada no PC, alerta ≥ 45 °C e tendência da tensão | Commit `912b91d` | Antigravity | Aprovado |
+| Organização | Versionamento para `MELHORIAS_v1.md` e criação de `Plan/Resolved/` | [PR #1](https://github.com/CGuia/TabletSamsungP1000/pull/1) (`chore/plan-melhorias-v1`) | Antigravity | Aprovado |
 
 ---
 
