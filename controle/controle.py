@@ -421,7 +421,15 @@ def reduzir(largura, altura, rgb, vezes):
 
 
 PREVIA = (512, 300)
+MAX_CAPTURAS = 50
 ultima_captura = {}  # "arquivo" e "previa" (PNG pequeno) da captura mais recente
+
+
+def limpar_capturas(pasta, limite=MAX_CAPTURAS):
+    """Mantém apenas as `limite` capturas mais recentes na pasta."""
+    arquivos = sorted(pasta.glob("tela-*.png"), key=lambda p: p.name, reverse=True)
+    for antigo in arquivos[limite:]:
+        antigo.unlink(missing_ok=True)
 
 
 def salvar_captura(tela, rotacao_tela):
@@ -429,6 +437,7 @@ def salvar_captura(tela, rotacao_tela):
     destino.parent.mkdir(exist_ok=True)
     imagem = cores_da_tela(*tela, giros=rotacao_tela + 1)  # o painel deste tablet é montado girado 90 graus
     destino.write_bytes(png(*imagem))
+    limpar_capturas(destino.parent)
     vezes = max(-(-imagem[0] // PREVIA[0]), -(-imagem[1] // PREVIA[1]))
     ultima_captura.update(arquivo=destino, previa=png(*reduzir(*imagem, vezes)))
     return "Tela salva em %s" % destino

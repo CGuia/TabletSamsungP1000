@@ -16,7 +16,8 @@ Melhorias planejadas para o projeto `TabletSamsung`, por prioridade. Revisado em
 | Prioridade 1 | Carga unificada no PC, alerta ≥ 45 °C e tendência da tensão | Commit `912b91d` | Antigravity | Aprovado |
 | Organização | Versionamento para `MELHORIAS_v1.md` e criação de `Plan/Resolved/` | [PR #1](https://github.com/CGuia/TabletSamsungP1000/pull/1) (`chore/plan-melhorias-v1`) | Antigravity | Aprovado |
 | Funcionalidade | Menu no painel (Painel Inicial / Controles / GitHub) e consumo de CPU/RAM das IAs no PC | [PR #2](https://github.com/CGuia/TabletSamsungP1000/pull/2) (`claude/menu-painel-consumo-ias`) | Claude | Aprovado |
-| Funcionalidade | Botões de atalho do PC na tela Controles (6 fixos + personalizáveis), engrenagem para criar botões por nome/teclas/aplicativo, e menu hambúrguer no programa do PC com as mesmas telas | [PR #3](https://github.com/CGuia/TabletSamsungP1000/pull/3) (`claude/botoes-pc-menu-engrenagem`) | Antigravity e Claude | Aguardando aprovação |
+| Funcionalidade | Botões de atalho do PC na tela Controles (6 fixos + personalizáveis), engrenagem para criar botões por nome/teclas/aplicativo, e menu hambúrguer no programa do PC com as mesmas telas | [PR #3](https://github.com/CGuia/TabletSamsungP1000/pull/3) (`claude/botoes-pc-menu-engrenagem`) | Antigravity e Claude | Aprovado |
+| Manutenção | Robustez HTTP (`/ajudante/captura`), retenção de 50 capturas e 12 testes unitários (`unittest`) | Branch `chore/robustez-testes-v1` | Antigravity | Aprovado |
 
 ---
 
@@ -30,6 +31,8 @@ Melhorias planejadas para o projeto `TabletSamsung`, por prioridade. Revisado em
 - **Aviso de temperatura alta**: alerta quando a bateria atinge 45,0 °C ou mais (`quente`), com destaque em vermelho no painel e no `Bateria` (`controle/visual.py`) e registro em Atividade (`controle/controle.py`).
 - **Tendência da tensão**: histórico curto (`volts_hist`, até 24 pontos a cada 30 s) e indicador (`↑`/`↓`/`→` + minigráfico em `<canvas>` no painel e no `visual.py`).
 - **Novos botões na tela Controles**: adicionados 6 atalhos do Windows (`area-trabalho`, `trocar-janela`, `gerenciador`, `github-pc`, `apagar-tela`, `travar-pc`) em `ACOES` (`painel/painel.py`) com ícones em `<canvas>` compatíveis com Android 2.x.
+- **Botões personalizáveis, engrenagem e menu no PC (PR #3)**: suporte a botões extras configuráveis (nome, teclas ou aplicativo), ícone de engrenagem no painel e menu hambúrguer em `controle/controle.py` espelhando as telas do painel.
+- **Robustez HTTP e manutenção**: validação de `Content-Length` em `POST /ajudante/captura` (retornando `400`), descarte da captura após leitura em `GET /ajudante/captura`, retenção automática das últimas 50 capturas em `controle/capturas/` e suíte com 12 testes em `tests/` (`unittest`).
 
 ---
 
@@ -40,7 +43,7 @@ Melhorias planejadas para o projeto `TabletSamsung`, por prioridade. Revisado em
 
 ---
 
-## 2. Configurações fixas (*hardcoded*) — prioridade baixa
+## 2. Configurações fixas (*hardcoded*) — adiado (fora do escopo da v1)
 
 - Estão no código: `SERIAL`, `PORTA_ADB`, `PORTA_PAINEL` e `FUSO` (`controle/controle.py`) e `REDE_LOCAL` (`painel/painel.py`).
 - O caminho do Python só é fixo em `painel/iniciar-com-windows.ps1`. `ControleTablet.bat` e `ControleTablet.ps1` procuram o `pythonw.exe` no PATH primeiro.
@@ -48,25 +51,23 @@ Melhorias planejadas para o projeto `TabletSamsung`, por prioridade. Revisado em
 
 ---
 
-## 3. Robustez no servidor HTTP (`painel/painel.py`)
+## 3. Robustez no servidor HTTP (`painel/painel.py`) — concluído
 
-- Tratar `Content-Length` inválido em `POST /ajudante/captura`: hoje um valor que não é número gera exceção e derruba só aquela conexão. O risco é pequeno, porque a rota exige a chave.
-- Descartar `canais["ajudante"].captura` depois de lida, ou marcar cada captura com um número, para não ler uma captura antiga por engano. Ocupa no máximo 8 MB.
+- `POST /ajudante/captura` agora trata `Content-Length` inválido retornando `400`.
+- `GET /ajudante/captura` descarta `canais["ajudante"].captura` logo após a leitura (sob lock).
 - ~~Trava no dicionário `estado`~~: não é necessária. Cada valor é trocado inteiro de uma vez, e quem lê sempre recebe um valor completo.
 
 ---
 
-## 4. Pasta `controle/capturas/` — prioridade baixa
+## 4. Pasta `controle/capturas/` — concluído
 
-- Hoje são 35 arquivos, somando 8,9 MB, a maioria de testes. Uma regra simples, como manter as últimas 50, resolve.
+- `limpar_capturas()` em `controle/controle.py` mantém automaticamente apenas as últimas 50 capturas (`MAX_CAPTURAS = 50`).
 
 ---
 
-## 5. Testes automatizados
+## 5. Testes automatizados — concluído
 
-- Criar testes com `unittest` (sem dependências externas) para:
-  - `cores_da_tela`, `girar` e `reduzir` (`controle/controle.py`);
-  - `Carga`, `ler_tensao`, `tensao_texto`, `CanalTablet`, `uso_cpu` e as notificações de `avisos()` (`painel/painel.py`).
+- Criada suíte em `tests/test_painel.py` e `tests/test_controle.py` (`python -m unittest discover -s tests -v`, 12 testes passando) cobrindo `cores_da_tela`, `girar`, `reduzir`, `limpar_capturas`, `Carga`, `ler_tensao`, `tensao_texto`, `CanalTablet`, `uso_cpu`, `avisos()` e rotas de `/ajudante/captura`.
 
 ---
 
