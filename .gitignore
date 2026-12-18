@@ -4,6 +4,7 @@ app/chave.keystore
 
 # gerados durante o uso
 painel/painel.log
+painel/bateria.csv
 painel/envios/
 controle/capturas/
 app/obj/

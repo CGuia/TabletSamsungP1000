@@ -170,6 +170,9 @@ def tensao_texto(tensao):
     return ("%.2f V · %.1f °C" % dados).replace(".", ",")
 
 
+HISTORICO_BATERIA = pathlib.Path(__file__).resolve().parent / "bateria.csv"
+
+
 class Carga:
     """Bateria do tablet e a velocidade com que ela sobe ou desce.
 
@@ -205,6 +208,8 @@ class Carga:
         nivel = int(nivel)
         m = re.fullmatch(r"(\d) (\d)", energia or "")
         fonte, situacao = (int(m.group(1)), int(m.group(2))) if m else (None, 0)
+        if (nivel, fonte, situacao) != (self.nivel, self.fonte, self.situacao):
+            self.registrar(nivel, fonte, situacao)
         if fonte != self.fonte:
             self.fonte, self.direcao, self.marcas, self.tensoes = fonte, 0, [], (
                 [(time.monotonic(), self.volts)] if self.volts is not None else [])
@@ -214,6 +219,21 @@ class Carga:
                 self.direcao, self.marcas = direcao, []
             self.marcas = (self.marcas + [(time.monotonic(), nivel)])[-self.MARCAS:]
         self.nivel, self.situacao = nivel, situacao
+
+    def registrar(self, nivel, fonte, situacao):
+        """Guarda cada mudança em bateria.csv, para comparar cargas e descargas depois."""
+        try:
+            novo = not HISTORICO_BATERIA.exists()
+            with open(HISTORICO_BATERIA, "a", encoding="utf-8") as f:
+                if novo:
+                    f.write("data;nivel;fonte;situacao;volts;temp\n")
+                f.write("%s;%d;%s;%d;%s;%s\n" % (
+                    time.strftime("%Y-%m-%d %H:%M:%S"), nivel,
+                    {0: "bateria", 1: "tomada", 2: "usb"}.get(fonte, "?"), situacao,
+                    "" if self.volts is None else "%.3f" % self.volts,
+                    "" if self.temp is None else "%.1f" % self.temp))
+        except OSError as erro:
+            print("Falha ao gravar o histórico da bateria:", erro, flush=True)
 
     def tendencia_volts(self):
         """1 (subindo), -1 (caindo) ou 0 (estável), comparando os pontos extremos recentes."""
@@ -239,7 +259,9 @@ class Carga:
         elif not self.fonte:
             texto = "Na bateria"
             if ritmo and self.direcao < 0:
-                detalhe = "1%% a cada %s, dura cerca de %s" % (duracao(ritmo), duracao(nivel * ritmo))
+                detalhe = "Consumo: 1%% a cada %s, dura cerca de %s" % (duracao(ritmo), duracao(nivel * ritmo))
+            else:
+                detalhe = "medindo o consumo"
         elif self.situacao == 5 or nivel >= 100:
             texto = "Carga completa"
         elif self.direcao < 0:
