@@ -10,18 +10,16 @@ Melhorias planejadas para o projeto `TabletSamsung`, por prioridade. Revisado em
 - **Velocidade da carga**: a classe `Carga` (`painel/painel.py`) mede o tempo que cada 1% leva e mostra "1% a cada X min, cheia em Y". Faixas escolhidas para este tablet: lenta acima de 4,5 min por 1%, normal de 3 a 4,5 e rápida abaixo de 3.
 - **Página que se atualiza sozinha**: o JSON leva `versao`, e a página do tablet se recarrega quando o painel muda.
 - **Leitura do circuito de carga**: `diagnostico("energia")` no `Ajudante` lê `/sys/class/power_supply/`.
+- **Velocidade de carga unificada no PC**: `controle/controle.py` agora usa `Carga` (`painel/painel.py`) tanto via cabo quanto via Wi-Fi, substituindo a regra antiga de 20 minutos do `Medidor`.
+- **Aviso de temperatura alta**: alerta quando a bateria atinge 45,0 °C ou mais (`quente`), com destaque em vermelho no painel e no `Bateria` (`controle/visual.py`) e registro em Atividade (`controle/controle.py`).
+- **Tendência da tensão**: histórico curto (`volts_hist`, até 24 pontos a cada 30 s) e indicador (`↑`/`↓`/`→` + minigráfico em `<canvas>` no painel e no `visual.py`).
 
 ---
 
-## 1. Bateria e carregamento (Prioridade 1)
+## 1. Bateria e carregamento (Prioridade 1) — concluído
 
-### O que o tablet informa
-O GT-P1000L, com Android 2.3, **não informa a corrente de carga**: não há `current_now` nem `batt_current` em `/sys/class/power_supply/`. Ele informa nível, tensão (`voltage_now`/`batt_vol`), temperatura (`batt_temp`), `charging_source`, se está na tomada ou no USB (`ac/online`, `usb/online`) e `status`. Na tomada, `status` costuma dizer "Discharging" mesmo com o nível subindo, então não serve para saber se a carga entra.
-
-### O que falta
-1. **Usar no programa do PC o mesmo cálculo de velocidade do painel**: o `Medidor` (`controle/controle.py`) ainda usa a regra de 20 minutos sem mudar de nível. O ideal é reaproveitar a `Carga`.
-2. **Aviso de temperatura**: registrar em Atividade e mostrar no painel quando a bateria passar de uns 45 °C.
-3. **Tendência da tensão**: com a tela acesa na tomada, a tensão quase não sobe; com a tela apagada, sobe. Um gráfico curto da tensão ajudaria a ver se o carregador vence o consumo.
+- **O que o tablet informa**: o GT-P1000L (Android 2.3) não informa `current_now`/`batt_current` em `/sys/class/power_supply/`, apenas nível, tensão (`voltage_now`/`batt_vol`), temperatura (`batt_temp`), `charging_source`, `ac/online`, `usb/online` e `status`.
+- Implementados os 3 itens planejados: cálculo de velocidade via `Carga` no `controle.py`, aviso de temperatura ≥ 45 °C e minigráfico de tendência da tensão no painel e no programa do PC.
 
 ---
 
@@ -50,8 +48,8 @@ O GT-P1000L, com Android 2.3, **não informa a corrente de carga**: não há `cu
 ## 5. Testes automatizados
 
 - Criar testes com `unittest` (sem dependências externas) para:
-  - `ler_bateria`, `tensao_texto`, `Medidor`, `cores_da_tela`, `girar` e `reduzir` (`controle/controle.py`);
-  - `Carga`, `CanalTablet`, `uso_cpu` e as notificações de `avisos()` (`painel/painel.py`).
+  - `cores_da_tela`, `girar` e `reduzir` (`controle/controle.py`);
+  - `Carga`, `ler_tensao`, `tensao_texto`, `CanalTablet`, `uso_cpu` e as notificações de `avisos()` (`painel/painel.py`).
 
 ---
 

@@ -151,12 +151,23 @@ def duracao(minutos):
     return "%d min" % minutos if minutos < 60 else "%dh%02d" % divmod(minutos, 60)
 
 
-def tensao_texto(tensao):
-    """"3730 375" (milivolts e décimos de grau, como o Android informa) -> "3,73 V · 37,5 °C"."""
+TEMP_ALTA = 45.0  # °C
+
+
+def ler_tensao(tensao):
+    """"3730 375" (milivolts e décimos de grau) -> (volts, graus_c), ou None."""
     m = re.fullmatch(r"(\d{3,5}) (-?\d{1,4})", tensao or "")
     if not m or m.group(1) == "0":
+        return None
+    return int(m.group(1)) / 1000, int(m.group(2)) / 10
+
+
+def tensao_texto(tensao):
+    """"3730 375" (milivolts e décimos de grau, como o Android informa) -> "3,73 V · 37,5 °C"."""
+    dados = ler_tensao(tensao)
+    if not dados:
         return ""
-    return ("%.2f V · %.1f °C" % (int(m.group(1)) / 1000, int(m.group(2)) / 10)).replace(".", ",")
+    return ("%.2f V · %.1f °C" % dados).replace(".", ",")
 
 
 class Carga:
@@ -167,28 +178,49 @@ class Carga:
     """
 
     MARCAS = 6
+    MAX_TENSOES = 24
+    PASSO_TENSAO = 30  # segundos entre pontos do gráfico curto de tensão
 
     def __init__(self):
         self.nivel = self.fonte = None
         self.situacao = self.direcao = 0
         self.marcas = []
         self.tensao = ""
+        self.volts = self.temp = None
+        self.tensoes = []
 
     def anotar(self, nivel, energia, tensao=None):
-        self.tensao = tensao_texto(tensao)
+        dados = ler_tensao(tensao)
+        if dados:
+            self.volts, self.temp = dados
+            self.tensao = ("%.2f V · %.1f °C" % dados).replace(".", ",")
+            agora = time.monotonic()
+            if not self.tensoes or agora - self.tensoes[-1][0] >= self.PASSO_TENSAO:
+                self.tensoes = (self.tensoes + [(agora, self.volts)])[-self.MAX_TENSOES:]
+        else:
+            self.volts = self.temp = None
+            self.tensao = ""
         if not re.fullmatch(r"\d{1,3}", nivel or ""):
             return
         nivel = int(nivel)
         m = re.fullmatch(r"(\d) (\d)", energia or "")
         fonte, situacao = (int(m.group(1)), int(m.group(2))) if m else (None, 0)
         if fonte != self.fonte:
-            self.fonte, self.direcao, self.marcas = fonte, 0, []
+            self.fonte, self.direcao, self.marcas, self.tensoes = fonte, 0, [], (
+                [(time.monotonic(), self.volts)] if self.volts is not None else [])
         elif self.nivel is not None and nivel != self.nivel:
             direcao = 1 if nivel > self.nivel else -1
             if direcao != self.direcao:
                 self.direcao, self.marcas = direcao, []
             self.marcas = (self.marcas + [(time.monotonic(), nivel)])[-self.MARCAS:]
         self.nivel, self.situacao = nivel, situacao
+
+    def tendencia_volts(self):
+        """1 (subindo), -1 (caindo) ou 0 (estável), comparando os pontos extremos recentes."""
+        if len(self.tensoes) < 3:
+            return 0
+        diff = self.tensoes[-1][1] - self.tensoes[0][1]
+        return 1 if diff >= 0.02 else -1 if diff <= -0.02 else 0
 
     def ritmo(self):
         """Minutos por 1%, medidos entre as últimas mudanças de nível, ou None."""
@@ -222,8 +254,14 @@ class Carga:
                 detalhe = "medindo a velocidade"
         else:
             texto, detalhe = "Na tomada", "medindo a velocidade"
-        return {"nivel": nivel, "texto": texto, "detalhe": detalhe, "ligado": ligado, "tensao": self.tensao,
-                "baixa": nivel <= 15 and not ligado}
+        quente = self.temp is not None and self.temp >= TEMP_ALTA
+        return {
+            "nivel": nivel, "texto": texto, "detalhe": detalhe, "ligado": ligado,
+            "tensao": self.tensao, "temp": self.temp, "quente": quente,
+            "volts_hist": [round(v, 3) for _, v in self.tensoes],
+            "tendencia_v": self.tendencia_volts(),
+            "baixa": nivel <= 15 and not ligado,
+        }
 
 
 class CanalTablet:
@@ -390,6 +428,7 @@ td{padding:0 4px;vertical-align:top}
 #bnivel{font-size:20px;line-height:23px;font-weight:bold}
 #bnivel small{font-size:13px;font-weight:normal;margin-left:6px}
 #btexto,#btensao{font-size:11px;line-height:14px;color:#9aa4b5;overflow:hidden}
+#btend{width:54px;height:14px;vertical-align:middle;margin-left:6px;display:none}
 #lado{text-align:right;color:#9aa4b5;font-size:13px;line-height:19px;padding-top:5px}
 #lado b{color:#e8ebf0;font-size:15px;font-weight:normal}
 #sinal{display:inline-block;width:8px;height:8px;margin-right:6px;-webkit-border-radius:4px;border-radius:4px;background:#34c77b}
@@ -533,8 +572,25 @@ function mostrar(d){
   bateria(d.tablet);
 }
 // bateria do tablet: o PC repassa o que o app informa
+function desenharTendencia(hist,tend){
+  var g=el('btend'),c,i,mn,mx,sp,x,y;
+  if(!g||!hist||hist.length<2){if(g){g.style.display='none';}return;}
+  g.style.display='inline';
+  c=g.getContext('2d');c.clearRect(0,0,81,21);
+  mn=hist[0];mx=hist[0];
+  for(i=1;i<hist.length;i++){if(hist[i]<mn){mn=hist[i];}if(hist[i]>mx){mx=hist[i];}}
+  sp=mx-mn;if(sp<0.04){mn-=(0.04-sp)/2;sp=0.04;}
+  c.strokeStyle=tend>0?'#34c77b':(tend<0?'#ff7b6b':'#9aa4b5');
+  c.lineWidth=2;c.beginPath();
+  for(i=0;i<hist.length;i++){
+    x=2+(77*i/(hist.length-1));
+    y=18-(15*(hist[i]-mn)/sp);
+    if(i===0){c.moveTo(x,y);}else{c.lineTo(x,y);}
+  }
+  c.stroke();
+}
 function bateria(b){
-  var t=el('pilha'),c,cor;
+  var t=el('pilha'),c,cor,seta,txt;
   if(!b){t.style.visibility='hidden';el('bnivel').innerHTML='';el('btexto').innerHTML='';el('btensao').innerHTML='';return;}
   cor=b.baixa?'#ff6b5b':(b.ligado?'#34c77b':'#e8ebf0');
   c=t.getContext('2d');c.clearRect(0,0,57,30);
@@ -550,7 +606,11 @@ function bateria(b){
   el('bnivel').style.color=b.baixa?'#ff6b5b':'#e8ebf0';
   el('bnivel').getElementsByTagName('small')[0].style.color=b.baixa?'#ff6b5b':(b.ligado?'#34c77b':'#9aa4b5');
   el('btexto').innerHTML=limpo(b.detalhe);
-  el('btensao').innerHTML=limpo(b.tensao||'');
+  seta=b.tendencia_v>0?' &uarr;':(b.tendencia_v<0?' &darr;':(b.volts_hist&&b.volts_hist.length>=3?' &rarr;':''));
+  txt=limpo(b.tensao||'')+seta+(b.quente?' &middot; Temp. alta!':'');
+  el('btensao').style.color=b.quente?'#ff7b6b':'#9aa4b5';
+  el('btensao').innerHTML=txt+'<canvas id="btend" width="81" height="21"></canvas>';
+  desenharTendencia(b.volts_hist,b.tendencia_v);
 }
 function semConexao(){
   if(!el('sinal')){el('lado').innerHTML='<b>&nbsp;</b><br><span id="sinal"></span><span id="texto"></span>';}

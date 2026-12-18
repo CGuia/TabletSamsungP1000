@@ -204,11 +204,16 @@ class Bateria(tk.Frame):
         self.nivel.pack(side="left")
         self.tensao = tk.Label(linha, bg=FUNDO, fg=APAGADO, font=(LETRA, 9), anchor="sw")
         self.tensao.pack(side="left", padx=(8, 0), pady=(4, 0))
-        self.texto = tk.Label(textos, bg=FUNDO, fg=APAGADO, font=(LETRA, 9), anchor="w", width=26)
+        self.grafico = tk.Canvas(linha, width=54, height=14, bg=FUNDO, highlightthickness=0, bd=0)
+        self.grafico.pack(side="left", padx=(6, 0), pady=(4, 0))
+        self.texto = tk.Label(textos, bg=FUNDO, fg=APAGADO, font=(LETRA, 9), anchor="w", width=38)
         self.texto.pack(anchor="w")
 
-    def mostrar(self, nivel, texto, ligada, tensao=""):
-        self.tensao.configure(text=tensao)
+    def mostrar(self, nivel, texto, ligada, tensao="", quente=False, volts_hist=None, tendencia_v=0):
+        seta = " ↑" if tendencia_v > 0 else " ↓" if tendencia_v < 0 else " →" if volts_hist and len(volts_hist) >= 3 else ""
+        aviso = " · Temp. alta!" if quente else ""
+        self.tensao.configure(text=(tensao + seta + aviso) if tensao else "", fg=VERMELHO if quente else APAGADO)
+        self._desenhar_tendencia(volts_hist or [], tendencia_v)
         if nivel is None:
             for parte in (self.icone, self.nivel, self.texto):
                 parte.configure(text="")
@@ -219,6 +224,22 @@ class Bateria(tk.Frame):
         self.icone.configure(text=letras[min(nivel, 100) // 10] if fonte_icones() else "", fg=cor)
         self.nivel.configure(text="%d%%" % nivel, fg=VERMELHO if baixa else TEXTO)
         self.texto.configure(text=texto, fg=cor if baixa or ligada else APAGADO)
+
+    def _desenhar_tendencia(self, hist, tendencia):
+        self.grafico.delete("all")
+        if len(hist) < 2:
+            return
+        mn, mx = min(hist), max(hist)
+        sp = mx - mn
+        if sp < 0.04:
+            mn -= (0.04 - sp) / 2
+            sp = 0.04
+        cor = VERDE if tendencia > 0 else VERMELHO if tendencia < 0 else APAGADO
+        pts = []
+        for i, v in enumerate(hist):
+            pts.append(2 + 50 * i / (len(hist) - 1))
+            pts.append(12 - 10 * (v - mn) / sp)
+        self.grafico.create_line(*pts, fill=cor, width=1.5, smooth=False)
 
 
 class Chave(tk.Canvas):

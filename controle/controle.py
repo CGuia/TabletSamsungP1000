@@ -24,6 +24,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import threading
 import time
 import tkinter as tk
@@ -31,10 +32,12 @@ import urllib.request
 import zlib
 from tkinter import filedialog, ttk
 
+PASTA = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(PASTA.parent / "painel"))
+from painel import Carga  # noqa: E402
 import visual as v
 
 SERIAL = "393185D6A8E600EC"
-PASTA = pathlib.Path(__file__).resolve().parent
 ADB = PASTA / "adb" / "adb.exe"
 PORTA_ADB = "5038"
 APK_PAINEL = PASTA.parent / "painel" / "painel.apk"
@@ -129,73 +132,20 @@ def resumo():
     return "%s, Android %s" % (modelo, versao)
 
 
+carga_cabo = Carga()
+
+
 def bateria_cabo():
     texto = shell("dumpsys battery")
     fonte = 1 if "AC powered: true" in texto else 2 if "USB powered: true" in texto else 0
     nivel, situacao, volts, graus = (re.search(nome + r": ?(-?\d+)", texto)
                                      for nome in ("level", "status", "voltage", "temperature"))
-    return ler_bateria(nivel and nivel.group(1), "%d %s" % (fonte, situacao.group(1) if situacao else 0),
-                       volts and graus and "%s %s" % (volts.group(1), graus.group(1)))
-
-
-class Medidor:
-    """Descobre pelo nível se a carga está entrando.
-
-    Na tomada, este tablet pode informar "descarregando" mesmo com o nível subindo. Quando isso
-    acontece, vale a comparação com o nível de quando ele foi ligado à energia.
-    """
-
-    ESPERA = 20 * 60  # segundos sem mudar de nível até considerar que ele parou
-
-    def __init__(self):
-        self.fonte = self.nivel = None
-        self.rumo, self.desde = ", medindo a carga", 0.0
-
-    def conferir(self, carga):
-        if not carga:
-            return carga
-        nivel, fonte = carga[:2]
-        if fonte not in ("No USB", "Na tomada"):
-            self.fonte = None
-            return carga
-        agora = time.monotonic()
-        if fonte != self.fonte:
-            self.fonte, self.rumo, self.desde = fonte, ", medindo a carga", agora
-        elif nivel != self.nivel:
-            self.rumo, self.desde = ", carga lenta" if nivel > self.nivel else ", perdendo carga", agora
-        elif agora - self.desde > self.ESPERA:
-            self.rumo = ", nível parado"
-        self.nivel = nivel
-        return (nivel, fonte + self.rumo, self.rumo == ", carga lenta") + tuple(carga[3:])
-
-
-def tensao_texto(tensao):
-    """"3730 375" (milivolts e décimos de grau, como o Android informa) -> "3,73 V · 37,5 °C"."""
-    m = re.fullmatch(r"(\d{3,5}) (-?\d{1,4})", tensao or "")
-    if not m or m.group(1) == "0":
-        return ""
-    return ("%.2f V · %.1f °C" % (int(m.group(1)) / 1000, int(m.group(2)) / 10)).replace(".", ",")
-
-
-def ler_bateria(nivel, energia, tensao=None):
-    """(nível, texto, ligado à energia, tensão e temperatura), ou None se não houver nível."""
-    carga = ler_carga(nivel, energia)
-    return carga and carga + (tensao_texto(tensao),)
-
-
-def ler_carga(nivel, energia):
-    if not re.fullmatch(r"\d{1,3}", nivel or ""):
-        return None
-    if not re.fullmatch(r"\d \d", energia or ""):
-        return int(nivel), "Bateria", False  # app antigo, que só informa o nível
-    fonte, situacao = (int(n) for n in energia.split())
-    if not fonte:
-        return int(nivel), "Fora do carregador", False
-    if situacao == 5:
-        return int(nivel), "Carga completa", True
-    if situacao != 2:
-        return int(nivel), "No USB" if fonte == 2 else "Na tomada", False
-    return int(nivel), "Carregando pelo USB" if fonte == 2 else "Carregando na tomada", True
+    carga_cabo.anotar(
+        nivel and nivel.group(1),
+        "%d %s" % (fonte, situacao.group(1) if situacao else 0),
+        volts and graus and "%s %s" % (volts.group(1), graus.group(1)),
+    )
+    return carga_cabo.resumo()
 
 
 def instalar(apk):
@@ -517,8 +467,8 @@ class Janela(tk.Tk):
         self.bateria = v.Bateria(topo)
         self.bateria.pack(side="right")
         self.carga = None
-        self.medidor = Medidor()
         self.avisou_baixa = False
+        self.avisou_quente = False
         tk.Label(topo, text="Controle do tablet", bg=v.FUNDO, fg=v.TEXTO,
                  font=(v.LETRA + " Semibold", 17)).pack(anchor="w")
         linha = tk.Frame(topo, bg=v.FUNDO)
@@ -661,7 +611,10 @@ class Janela(tk.Tk):
             problema = str(erro)
         try:
             s = painel_http("/tablet/estado/0")
-            carga = ler_bateria(s["bateria"], s.get("energia"), s.get("tensao"))
+            carga = s.get("carga")
+            if carga is None and s.get("bateria") is not None:
+                carga_cabo.anotar(s["bateria"], s.get("energia"), s.get("tensao"))
+                carga = carga_cabo.resumo()
             if s["online"] and painel_http("/ajudante/estado/0")["online"]:
                 return "completo", "Conectado pelo Wi-Fi, com todos os comandos", carga
             if s["online"]:
@@ -698,18 +651,27 @@ class Janela(tk.Tk):
         self.after(100, self.ler_fila)
 
     def mostrar_bateria(self, carga):
-        carga = self.medidor.conferir(carga)
-        self.bateria.mostrar(*(carga or (None, "", False, "")))
-        antes = self.carga
         if not carga:
+            self.bateria.mostrar(None, "", False)
             return  # uma queda rápida da conexão não apaga o que já foi avisado
+        texto = "%s · %s" % (carga["texto"], carga["detalhe"]) if carga.get("detalhe") else carga["texto"]
+        self.bateria.mostrar(
+            carga["nivel"], texto, carga["ligado"], carga.get("tensao", ""),
+            carga.get("quente", False), carga.get("volts_hist"), carga.get("tendencia_v", 0),
+        )
+        antes = self.carga
         self.carga = carga
-        if antes and antes[1] != carga[1] and "Bateria" not in (antes[1], carga[1]):
-            self.anotar("Tablet: %s, bateria em %d%%." % (carga[1][0].lower() + carga[1][1:], carga[0]))
-        baixa = carga[0] <= v.BATERIA_BAIXA and not carga[2] and not carga[1].startswith("Na tomada")
+        if antes and antes["texto"] != carga["texto"] and "Bateria" not in (antes["texto"], carga["texto"]):
+            self.anotar("Tablet: %s, bateria em %d%%." % (
+                carga["texto"][0].lower() + carga["texto"][1:], carga["nivel"]))
+        baixa = bool(carga.get("baixa"))
         if baixa and not self.avisou_baixa:
-            self.anotar("ATENÇÃO: bateria do tablet em %d%%. Ligue o carregador na tomada." % carga[0])
+            self.anotar("ATENÇÃO: bateria do tablet em %d%%. Ligue o carregador na tomada." % carga["nivel"])
         self.avisou_baixa = baixa
+        quente = bool(carga.get("quente"))
+        if quente and not self.avisou_quente and carga.get("temp") is not None:
+            self.anotar(("ATENÇÃO: bateria do tablet em %.1f °C." % carga["temp"]).replace(".", ","))
+        self.avisou_quente = quente
 
     def mostrar_captura(self):
         if "previa" not in ultima_captura:
